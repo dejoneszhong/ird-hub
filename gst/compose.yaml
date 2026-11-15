@@ -1,0 +1,77 @@
+name: gst-return
+services:
+  web:
+    build: .
+    image: gst-return:0.1.0
+    container_name: gst-return
+    restart: unless-stopped
+    init: true
+    ports: ["127.0.0.1:8092:8092"]
+    environment:
+      TZ: Pacific/Auckland
+      MILK_NAS_DIR: /nas-milk
+      ANNUAL_NAS_DIR: /nas-annual
+      APP_ORIGIN: https://docker.tail24acbd.ts.net:8448
+      XERO_BROKER_URL: http://gst-accounting-broker:8093
+      PAYROLL_URL: http://xero-payroll-helper-web-1:8080
+      EXPORT_DIR: /nas-export
+      BILLS_DIR: /nas-bills
+      BILLS_SRC: /nas-bills-src
+      SHOP_DB_HOST: shop-db
+      SHOP_DB_USER: postgres
+      SHOP_DB_PASSWORD: ${POSTGRES_PASSWORD:?Use external shop env file; no secrets in repository}
+    volumes:
+      - gst-data:/app/data
+      - nas-bills-src:/nas-bills-src:ro
+      - type: bind
+        source: /mnt/nas/onedrive/新西兰/A - 登陆后/公司相关/奶粉/奶粉发货记录
+        target: /nas-milk
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: /mnt/nas/onedrive/Documents/ird-hub/Home Office
+        target: /nas-bills
+        read_only: false
+        bind:
+          create_host_path: false
+      - type: bind
+        source: /mnt/nas/onedrive/Documents/ird-hub/GST Return
+        target: /nas-export
+        read_only: false
+        bind:
+          create_host_path: false
+      - type: bind
+        source: /mnt/nas/onedrive/新西兰/A - 登陆后/公司相关/GST Return
+        target: /nas-annual
+        read_only: true
+        bind:
+          create_host_path: false
+    networks: [shop, payroll]
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    read_only: true
+    tmpfs: ["/tmp:size=32m"]
+    mem_limit: 384m
+    pids_limit: 64
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8092/healthz',timeout=3)"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+volumes:
+  gst-data:
+  nas-bills-src:
+    driver: local
+    driver_opts:
+      type: nfs
+      o: addr=192.168.1.15,nfsvers=3,ro
+      device: ":/volume1/Bills"
+networks:
+  shop:
+    external: true
+    name: shopping-website_shop-network
+
+  payroll:
+    external: true
+    name: xero-payroll-helper_default

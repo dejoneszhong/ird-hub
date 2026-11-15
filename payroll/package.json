@@ -1,0 +1,25 @@
+{
+  "name": "xero-payroll-helper",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "每周固定工资 + 可变 Bonus 的 Xero Payroll NZ 助手：Draft -> 复核 -> 定时 Posted",
+  "engines": {
+    "node": ">=22.18.0"
+  },
+  "scripts": {
+    "test": "sh scripts/run-tests.sh",
+    "web": "node src/server/main.ts",
+    "scheduler": "node src/scheduler/main.ts",
+    "typecheck": "tsc --noEmit"
+  },
+  "devDependencies": {
+    "@types/node": "^22.20.4",
+    "@types/nodemailer": "^7.0.12",
+    "typescript": "^5.9.3"
+  },
+  "dependencies": {
+    "nodemailer": "^10.0.10",
+    "xero-node": "^20.0.0"
+  }
+}

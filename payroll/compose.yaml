@@ -1,0 +1,93 @@
+name: xero-payroll-helper
+
+x-app: &app
+  build: .
+  image: xero-payroll-helper:0.1.0
+  restart: unless-stopped
+  volumes:
+    # 用具名卷而不是 bind mount：卷会继承镜像内 /app/data 的属主（node, uid 1000），
+    # 避免宿主 uid（例如 1001）与容器 uid 不一致导致 EACCES。
+    # 想在主机直接看状态文件时，换成注释里的 bind mount，并让宿主目录属于容器内的 uid。
+    - payroll-data:/app/data
+    # 凭证保留在仓库之外；宿主文件须为普通文件且权限 0600。
+    # mock 模式可不设置宿主路径，/dev/null 占位不会被读取。
+    - type: bind
+      source: ${XERO_CLIENT_SECRET_HOST_FILE:-/dev/null}
+      target: /run/secrets/xero-client-secret
+      read_only: true
+    - type: bind
+      source: ${SMTP_PASSWORD_HOST_FILE:-/dev/null}
+      target: /run/secrets/smtp-password
+      read_only: true
+    - type: bind
+      source: ${OAUTH_SETUP_TOKEN_HOST_FILE:-/dev/null}
+      target: /run/secrets/oauth-setup-token
+      read_only: true
+    # - ./data:/app/data
+  env_file:
+    - path: .env
+      required: false
+    - path: /home/dejones/.config/payroll-telegram/telegram.env
+      required: true
+
+volumes:
+  payroll-data:
+    name: xero-payroll-helper-data
+
+services:
+  web:
+    <<: *app
+    command: ["node", "src/server/main.ts"]
+    environment:
+      NOTIFICATION_CHANNEL: telegram
+      SMTP_HOST: ""
+      SMTP_USER: ""
+      SMTP_FROM: ""
+      SMTP_PASSWORD_FILE: ""
+      TZ: Pacific/Auckland
+      APP_TIMEZONE: Pacific/Auckland
+      SERVICE_ROLE: web
+      STORE_DIR: /app/data
+      PORT: "8080"
+      XERO_MODE: ${XERO_MODE:-mock}
+      # 建设期间暂停所有 Xero 调用（2026-11-10 用户要求）；完工后改为 "0" 并 start scheduler 与 gst-accounting-broker。
+      XERO_PAUSED: "0"
+      OAUTH_SETUP_ENABLED: ${OAUTH_SETUP_ENABLED:-false}
+      XERO_CLIENT_SECRET_FILE: /run/secrets/xero-client-secret
+      OAUTH_SETUP_TOKEN_FILE: /run/secrets/oauth-setup-token
+    ports:
+      # 只绑定回环，工资工具不对局域网或公网暴露
+      - "127.0.0.1:${WEB_BIND_PORT:-8080}:8080"
+    healthcheck:
+      test:
+        - CMD
+        - node
+        - -e
+        - "fetch('http://127.0.0.1:8080/healthz').then((r) => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+
+  scheduler:
+    <<: *app
+    command: ["node", "src/scheduler/main.ts"]
+    environment:
+      NOTIFICATION_CHANNEL: telegram
+      SMTP_HOST: ""
+      SMTP_USER: ""
+      SMTP_FROM: ""
+      SMTP_PASSWORD_FILE: ""
+      TZ: Pacific/Auckland
+      APP_TIMEZONE: Pacific/Auckland
+      SERVICE_ROLE: scheduler
+      STORE_DIR: /app/data
+      XERO_MODE: ${XERO_MODE:-mock}
+      XERO_CLIENT_SECRET_FILE: /run/secrets/xero-client-secret
+    # 故意不写 depends_on：scheduler 必须能在 web 挂掉时独立运行
+    healthcheck:
+      test: ["CMD", "node", "src/scheduler/healthcheck.ts"]
+      interval: 60s
+      timeout: 10s
+      retries: 3
+      start_period: 30s

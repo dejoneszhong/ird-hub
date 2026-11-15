@@ -1,0 +1,38 @@
+name: gst-return
+services:
+  packgo-reader:
+    build:
+      context: .
+      dockerfile: Dockerfile.packgo
+    image: gst-packgo-reader:0.1.0
+    container_name: gst-packgo-reader
+    restart: unless-stopped
+    init: true
+    environment:
+      TZ: Pacific/Auckland
+      DATA_DIR: /app/data
+      XERO_BROKER_URL: http://gst-accounting-broker:8093
+    volumes:
+      - packgo-reader-data:/app/data
+      - /home/dejones/projects/xero-payroll-secrets/gst-broker-key:/run/secrets/gst-broker-key:ro
+    networks: [packgo, payroll]
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    read_only: true
+    tmpfs: ["/tmp:size=32m"]
+    mem_limit: 256m
+    pids_limit: 64
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8094/healthz',timeout=3)"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+volumes:
+  packgo-reader-data:
+networks:
+  packgo:
+    external: true
+    name: tpl-billing-helper_default
+  payroll:
+    external: true
+    name: xero-payroll-helper_default

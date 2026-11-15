@@ -1,0 +1,41 @@
+name: xero-gst-broker
+services:
+  broker:
+    build:
+      context: .
+      dockerfile: Dockerfile.gst-broker
+    image: xero-gst-broker:0.1.0
+    container_name: gst-accounting-broker
+    restart: unless-stopped
+    init: true
+    environment:
+      XERO_CLIENT_ID: ${XERO_CLIENT_ID:?Existing payroll client ID required}
+      XERO_TENANT_ID: ${XERO_TENANT_ID:?Existing payroll tenant required}
+      XERO_TOKEN_FILE: ${XERO_TOKEN_FILE:-/app/data/secrets/xero-payroll-token.json}
+      XERO_CLIENT_SECRET_FILE: /run/secrets/xero-client-secret
+      BROKER_KEY_FILE: /run/secrets/gst-broker-key
+      GST_REDIRECT_URI: https://docker.tail24acbd.ts.net:8448/xero/callback
+    volumes:
+      - payroll-data:/app/data
+      - ${XERO_CLIENT_SECRET_HOST_FILE:-/opt/docker/project-status/secrets/xero-payroll-helper/xero-client-secret}:/run/secrets/xero-client-secret:ro
+      - /home/dejones/projects/xero-payroll-secrets/gst-broker-key:/run/secrets/gst-broker-key:ro
+    networks: [payroll]
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    read_only: true
+    tmpfs: ["/tmp:size=16m"]
+    mem_limit: 256m
+    pids_limit: 64
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:8093/healthz').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+volumes:
+  payroll-data:
+    external: true
+    name: xero-payroll-helper-data
+networks:
+  payroll:
+    external: true
+    name: xero-payroll-helper_default

@@ -1,0 +1,7 @@
+Flask==3.1.2
+gunicorn==23.0.0
+psycopg[binary]==3.2.10
+openpyxl==3.1.5
+requests==2.32.5
+pypdf==5.1.0
+webauthn==2.5.2

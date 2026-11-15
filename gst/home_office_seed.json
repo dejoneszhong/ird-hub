@@ -1,0 +1,332 @@
+{
+ "2024": [
+  {
+   "month": "2023-04",
+   "electric": "145.91",
+   "gas": null,
+   "insurance": "214.50",
+   "mortgage": "1706.00",
+   "rates": null,
+   "ev": null
+  },
+  {
+   "month": "2023-05",
+   "electric": "183.19",
+   "gas": null,
+   "insurance": "219.42",
+   "mortgage": "1706.00",
+   "rates": "691.12",
+   "ev": null
+  },
+  {
+   "month": "2023-06",
+   "electric": "201.41",
+   "gas": "173.29",
+   "insurance": "219.42",
+   "mortgage": "1706.00",
+   "rates": null,
+   "ev": null
+  },
+  {
+   "month": "2023-07",
+   "electric": "207.16",
+   "gas": "149.76",
+   "insurance": "219.42",
+   "mortgage": "1706.00",
+   "rates": "772.00",
+   "ev": null
+  },
+  {
+   "month": "2023-08",
+   "electric": "217.91",
+   "gas": "302.17",
+   "insurance": "219.42",
+   "mortgage": "1706.00",
+   "rates": null,
+   "ev": null
+  },
+  {
+   "month": "2023-09",
+   "electric": "188.64",
+   "gas": "125.14",
+   "insurance": "219.42",
+   "mortgage": "3093.00",
+   "rates": "772.00",
+   "ev": null
+  },
+  {
+   "month": "2023-10",
+   "electric": "163.50",
+   "gas": "209.43",
+   "insurance": "219.42",
+   "mortgage": "2062.00",
+   "rates": null,
+   "ev": null
+  },
+  {
+   "month": "2023-11",
+   "electric": "138.53",
+   "gas": null,
+   "insurance": "298.82",
+   "mortgage": "2062.00",
+   "rates": "772.00",
+   "ev": null
+  },
+  {
+   "month": "2023-12",
+   "electric": "157.74",
+   "gas": null,
+   "insurance": "251.09",
+   "mortgage": "2062.00",
+   "rates": null,
+   "ev": null
+  },
+  {
+   "month": "2024-01",
+   "electric": "141.08",
+   "gas": null,
+   "insurance": "251.09",
+   "mortgage": "2062.00",
+   "rates": "772.00",
+   "ev": null
+  },
+  {
+   "month": "2024-02",
+   "electric": "124.38",
+   "gas": null,
+   "insurance": "251.09",
+   "mortgage": "2062.00",
+   "rates": null,
+   "ev": null
+  },
+  {
+   "month": "2024-03",
+   "electric": "150.87",
+   "gas": null,
+   "insurance": "251.09",
+   "mortgage": "3093.00",
+   "rates": "772.00",
+   "ev": null
+  }
+ ],
+ "2025": [
+  {
+   "month": "2024-04",
+   "electric": "184.96",
+   "ev": null,
+   "gas": "121.74",
+   "insurance": "251.09",
+   "mortgage": "2076.00",
+   "rates": null
+  },
+  {
+   "month": "2024-05",
+   "electric": "235.42",
+   "ev": null,
+   "gas": "134.30",
+   "insurance": "251.09",
+   "mortgage": "2076.00",
+   "rates": "772.00"
+  },
+  {
+   "month": "2024-06",
+   "electric": "201.64",
+   "ev": null,
+   "gas": "188.21",
+   "insurance": "251.09",
+   "mortgage": "2076.00",
+   "rates": null
+  },
+  {
+   "month": "2024-07",
+   "electric": "234.94",
+   "ev": null,
+   "gas": "177.93",
+   "insurance": "251.09",
+   "mortgage": "2076.00",
+   "rates": "768.75"
+  },
+  {
+   "month": "2024-08",
+   "electric": "215.56",
+   "ev": null,
+   "gas": "148.30",
+   "insurance": "252.38",
+   "mortgage": "2058.00",
+   "rates": null
+  },
+  {
+   "month": "2024-09",
+   "electric": "256.44",
+   "ev": null,
+   "gas": "113.42",
+   "insurance": "252.38",
+   "mortgage": "2040.00",
+   "rates": "905.00"
+  },
+  {
+   "month": "2024-10",
+   "electric": "169.61",
+   "ev": null,
+   "gas": "99.33",
+   "insurance": "252.38",
+   "mortgage": "2040.00",
+   "rates": null
+  },
+  {
+   "month": "2024-11",
+   "electric": "151.82",
+   "ev": "27.09",
+   "gas": "101.39",
+   "insurance": "256.96",
+   "mortgage": "2040.00",
+   "rates": "905.00"
+  },
+  {
+   "month": "2024-12",
+   "electric": "120.98",
+   "ev": "30.94",
+   "gas": "114.21",
+   "insurance": "256.96",
+   "mortgage": "2040.00",
+   "rates": null
+  },
+  {
+   "month": "2025-01",
+   "electric": "201.31",
+   "ev": "18.92",
+   "gas": "147.30",
+   "insurance": "256.96",
+   "mortgage": "2040.00",
+   "rates": "905.00"
+  },
+  {
+   "month": "2025-02",
+   "electric": "157.41",
+   "ev": "23.82",
+   "gas": "141.36",
+   "insurance": "256.96",
+   "mortgage": "2040.00",
+   "rates": null
+  },
+  {
+   "month": "2025-03",
+   "electric": "157.79",
+   "ev": "44.72",
+   "gas": "118.94",
+   "insurance": "256.96",
+   "mortgage": "2040.00",
+   "rates": "905.00"
+  }
+ ],
+ "2026": [
+  {
+   "month": "2025-04",
+   "electric": "147.13",
+   "ev": "20.31",
+   "gas": "121.23",
+   "insurance": "256.96",
+   "mortgage": "2229.50",
+   "rates": null
+  },
+  {
+   "month": "2025-05",
+   "electric": "168.07",
+   "ev": "30.56",
+   "gas": "135.16",
+   "insurance": "256.96",
+   "mortgage": "2229.50",
+   "rates": "903.68"
+  },
+  {
+   "month": "2025-06",
+   "electric": "198.83",
+   "ev": "20.44",
+   "gas": "161.48",
+   "insurance": "301.74",
+   "mortgage": "2229.50",
+   "rates": null
+  },
+  {
+   "month": "2025-07",
+   "electric": "191.80",
+   "ev": "24.14",
+   "gas": "139.42",
+   "insurance": "301.74",
+   "mortgage": "2229.50",
+   "rates": "1506.00"
+  },
+  {
+   "month": "2025-08",
+   "electric": "236.84",
+   "ev": "19.63",
+   "gas": "189.16",
+   "insurance": "301.74",
+   "mortgage": "2229.50",
+   "rates": null
+  },
+  {
+   "month": "2025-09",
+   "electric": "182.40",
+   "ev": "5.96",
+   "gas": "131.50",
+   "insurance": "301.74",
+   "mortgage": "1921.83",
+   "rates": null
+  },
+  {
+   "month": "2025-10",
+   "electric": "155.34",
+   "ev": "0.77",
+   "gas": "111.74",
+   "insurance": "301.74",
+   "mortgage": "1921.83",
+   "rates": "1506.00"
+  },
+  {
+   "month": "2025-11",
+   "electric": "160.20",
+   "ev": "12.15",
+   "gas": "157.33",
+   "insurance": "304.96",
+   "mortgage": "1921.83",
+   "rates": null
+  },
+  {
+   "month": "2025-12",
+   "electric": "124.64",
+   "ev": "24.78",
+   "gas": "141.76",
+   "insurance": "304.96",
+   "mortgage": "1921.83",
+   "rates": null
+  },
+  {
+   "month": "2026-01",
+   "electric": "177.42",
+   "ev": "22.18",
+   "gas": "173.05",
+   "insurance": "304.96",
+   "mortgage": "1921.83",
+   "rates": "1506.00"
+  },
+  {
+   "month": "2026-02",
+   "electric": "160.55",
+   "ev": "22.38",
+   "gas": "149.71",
+   "insurance": "304.96",
+   "mortgage": "1921.83",
+   "rates": null
+  },
+  {
+   "month": "2026-03",
+   "electric": null,
+   "ev": "0.00",
+   "gas": null,
+   "insurance": "304.96",
+   "mortgage": "1921.83",
+   "rates": null
+  }
+ ]
+}

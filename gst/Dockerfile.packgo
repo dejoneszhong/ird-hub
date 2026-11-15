@@ -1,0 +1,6 @@
+FROM gst-return:0.1.0
+USER root
+RUN chown 1000:1000 /app/data
+USER 1000:1000
+COPY packgo_api.py test_packgo_api.py /app/
+CMD ["gunicorn", "--bind", "0.0.0.0:8094", "--workers", "1", "--threads", "4", "--timeout", "100", "packgo_api:app"]

@@ -1,0 +1,237 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>IRD · 工资与收入核账</title>
+<link rel="stylesheet" href="/static/style.css?v=20261111m">
+<link rel="stylesheet" href="/static/payroll.css?v=20261112b">
+</head>
+<body>
+<div class="app">
+<aside class="side">
+<div class="brand"><span class="mark">IRD</span><span class="brand-sub">工资 · 收入核账</span></div>
+<nav class="nav" role="tablist" aria-label="页面">
+<div class="nav-group">
+<a href="#invoice-history" id="navInvoice" class="group-head" role="tab"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h12v18l-3-2-3 2-3-2-3 2z"/><path d="M9 8h6M9 12h6"/></svg><span><strong>发票</strong></span></a>
+<a href="#invoice-history" id="navInvoiceHistory" class="sub" role="tab"><span>开票</span></a>
+<a href="#invoice-terms" id="navInvoiceTerms" class="sub" role="tab"><span>关联词</span></a>
+</div>
+<div class="nav-group">
+<a href="#payroll-cycle" id="navPayroll" class="group-head" role="tab"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="6" width="18" height="12" rx="2"/><circle cx="12" cy="12" r="2.5"/><path d="M6.5 9.5v.01M17.5 14.5v.01"/></svg><span><strong>工资</strong></span></a>
+<a href="#payroll-cycle" id="navPayrollCycle" class="sub" role="tab"><span>本周工资</span></a>
+<a href="#payroll-overview" id="navPayrollOverview" class="sub" role="tab"><span>年度明细</span></a>
+</div>
+<div class="nav-group">
+<a href="#gst-result" id="navGst" class="group-head" role="tab"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h9l4 4v14H6z"/><path d="M14 3v5h5M9 13h7M9 17h5"/></svg><span><strong>GST 申报</strong></span></a>
+<a href="#gst-result" id="navGstResult" class="sub" role="tab"><span>申报结果</span></a>
+<a href="#gst-input" id="navGstInput" class="sub" role="tab"><span>基础数据</span></a>
+</div>
+<div class="nav-group">
+<a href="#home-report" id="navHome" class="group-head" role="tab"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 11l8-7 8 7v9H4z"/><path d="M10 20v-6h4v6"/></svg><span><strong>家庭办公室</strong></span></a>
+<a href="#home-report" id="navHomeReport" class="sub" role="tab"><span>费用报表</span></a>
+<a href="#home-input" id="navHomeInput" class="sub" role="tab"><span>账单与条款</span></a>
+</div>
+<div class="nav-group">
+<a href="#settings-login" id="navSettings" class="group-head" role="tab"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M12 3v2.5M12 18.5V21M3 12h2.5M18.5 12H21M5.6 5.6l1.8 1.8M16.6 16.6l1.8 1.8M5.6 18.4l1.8-1.8M16.6 7.4l1.8-1.8"/></svg><span><strong>设置</strong></span></a>
+<a href="#settings-login" id="navSetLogin" class="sub" role="tab"><span>登入</span></a>
+<a href="#settings-xero" id="navSetXero" class="sub" role="tab"><span>Xero 连接</span></a>
+</div>
+</nav>
+<div class="side-foot">NZD · 新西兰时间</div>
+</aside>
+
+<main class="content">
+<div id="notice" role="alert"></div>
+<div id="tabOverview">
+<div class="page-head"><div><h1>工资</h1><p class="page-sub"><span id="ovName">年度明细</span> · <span id="ovFy">本财年</span></p></div><button id="ovRefresh" class="secondary" type="button">刷新</button></div>
+<div id="ovPanelPayroll">
+<section class="ov" id="ovFyPay"><div class="section-title"><h2>税后收入与税</h2><span id="ovFyPayMeta"></span></div><div class="ov-body" data-state="loading">读取中…</div></section>
+</div>
+</div>
+
+<div id="tabPayroll" hidden>
+<div class="page-head"><div><h1><strong>工资</strong></h1><p class="page-sub" id="payrollSub">本周工资</p></div></div>
+<div id="payrollBox" class="pr" aria-live="polite"></div>
+</div>
+
+<div id="tabGst" hidden>
+<div class="page-head"><div><h1>GST 申报</h1><p class="page-sub"><span id="gstName">申报结果</span> · <span id="gstPeriod"></span> · <span id="status" role="status" aria-live="polite">尚未计算</span></p></div></div>
+<select id="start" hidden></select><select id="count" hidden><option value="1">自然月</option><option value="2" selected>双月周期</option></select>
+
+<div id="gstResult">
+<section class="card output">
+<div class="section-title"><h2>本期结果</h2><span id="calculatedAt">尚未计算</span></div>
+<div class="scroll"><table id="accountantTable"></table></div>
+<textarea id="tableText" class="sr-only" readonly tabindex="-1" aria-label="给会计的纯文本（供复制）"></textarea>
+<textarea id="result" readonly hidden aria-label="可复制的收入汇总"></textarea>
+</section>
+<section class="card" id="yearSection">
+<div class="section-title"><h2>各年度报表</h2><span>来源：NAS 年度原表，新年度在前</span></div>
+<div id="yearReports"></div>
+</section>
+<details class="card">
+<summary>计算口径</summary>
+<p class="note">奶粉总收入 = 利润 + 成本；保健品相关收入 = 商品收入 − 钱芳扣减 + 代理运费。</p>
+<p class="note">钱芳扣减：仅 $7/kg 订单（含代买）；每单分别最低 1kg、向上进位到 0.1kg，再乘 $2.50 后相加；多张运单只算一次。奶粉成本读取损益表 Purchase - Milk Powder（权责发生制）；E2 运费仅纳入 code 220 的实际付款，取消/删除与非 NZD 交易不计。</p>
+<p class="note">奶粉利润：2026-11 起 = 麦子特产店奶粉单（MILK-）已收款订单的纽币实收 − 纽币成本，按创建月份（新西兰），取消单与未收款单不计；缺实收或成本时整月待补充，不猜。奶粉单不计入麦子商品收入。</p>
+<p class="note">本页只汇总收入，申报由会计完成。</p>
+</details>
+</div>
+
+<div id="gstInput" hidden>
+<section class="card">
+<div class="section-title"><h2>基础金额</h2><span class="title-actions"><span>均由系统自动读取</span><button id="copy">复制文本</button><button id="copyTable" class="secondary" disabled hidden>选中文本</button></span></div>
+<div id="worksheets"></div>
+<div class="actions calc-row"><span class="note">点“计算”才会重新读取麦子、Xero 和奶粉文件；算完再点上面的“复制文本”，把文字发给会计。</span><button id="calc" class="btn-issue" type="button">计算</button></div>
+</section>
+</div>
+</div>
+
+<div id="tabHome" hidden>
+<div class="page-head"><div><h1>家庭办公室</h1><p class="page-sub" id="homeSub">按财年（4 月至次年 3 月）逐月记录</p></div></div>
+<div id="homeInput" hidden>
+<nav class="subtabs" id="hiTabs" role="tablist" aria-label="上传与填写"><a href="#" data-p="genesis" role="tab" aria-selected="true">电费</a><a href="#" data-p="rates" role="tab" aria-selected="false">地税</a><a href="#" data-p="insurance" role="tab" aria-selected="false">保险</a><a href="#" data-p="mortgage" role="tab" aria-selected="false">房贷</a><a href="#" data-p="ev" role="tab" aria-selected="false">EV charge</a></nav>
+<section class="bills" id="hiBody">
+<div class="hi-pane" data-pane="genesis"><div class="bill-zone" data-kind="genesis"><div class="bill-head"><strong>Genesis 电费账单</strong><a class="link" href="https://mail.google.com/mail/u/0/#search/from%3Anoreply%40billing.genesisenergy.co.nz" target="_blank" rel="noopener">打开账单邮件</a></div><div class="drop" tabindex="0" role="button" aria-label="上传 Genesis 电费账单 PDF">把下载好的 PDF 拖到这里，或点击选择</div><p class="drop-msg ov-warn" hidden></p><div class="bill-files"></div><input type="file" accept="application/pdf,.pdf" hidden></div></div>
+<div class="hi-pane" data-pane="rates" hidden><div class="bill-zone" data-kind="rates"><div class="bill-head"><strong>地税账单</strong><a class="link" href="https://mail.google.com/mail/u/0/#search/from%3Arates%40huttcity.govt.nz" target="_blank" rel="noopener">打开账单邮件</a></div><div class="drop" tabindex="0" role="button" aria-label="上传地税账单 PDF">把下载好的 PDF 拖到这里，或点击选择</div><p class="drop-msg ov-warn" hidden></p><div class="bill-files"></div><input type="file" accept="application/pdf,.pdf" hidden></div></div>
+<div class="hi-pane" data-pane="insurance" hidden><div class="bill-zone" data-terms="insurance"><div class="bill-head"><strong>保险（Stylecover，按月续保）</strong><a class="link" href="https://mail.google.com/mail/u/0/#search/from%3Ainsurancegroups%40nzmail.aon.com" target="_blank" rel="noopener">打开 Aon 邮件</a></div>
+<div class="fields"><label>每月保费 (NZD) <input id="tInsMonthly" inputmode="decimal"></label><label>从该月起适用 <input type="month" id="tInsFrom"></label><label>复查日 <input type="date" id="tInsRecheck"></label></div>
+<p class="note" id="tInsNote"></p><div class="terms-files"></div></div></div>
+<div class="hi-pane" data-pane="mortgage" hidden><div class="bill-zone" data-terms="mortgage"><div class="bill-head"><strong>房贷（Westpac，每两周还款）</strong><a class="link" href="https://mail.google.com/mail/u/0/#search/from%3Awestpac.co.nz" target="_blank" rel="noopener">打开 Westpac 邮件</a></div>
+<div class="fields"><label>每次还款：主贷款 <input id="tMorA" inputmode="decimal"></label><label>每次还款：另一部分 <input id="tMorB" inputmode="decimal"></label><label>最近一次还款日 <input type="date" id="tMorAnchor"></label><label>从该月起适用 <input type="month" id="tMorFrom"></label><label>主贷款固定至 <input type="date" id="tMorRecheckA"></label><label>另一部分固定至 <input type="date" id="tMorRecheckB"></label></div>
+<p class="note" id="tMorNote"></p><div class="terms-files"></div></div></div>
+<div class="hi-pane" data-pane="ev" hidden><div class="bill-zone" id="evZone"><div class="bill-head"><strong>EV charge（电动车充电）</strong><span class="note" id="evSource">电量由 Home Assistant 每天上报</span></div>
+<div class="fields"><label>白天单价 (c/kWh) <input id="evRateDay" inputmode="decimal"></label><label>夜间单价 (c/kWh) <input id="evRateNight" inputmode="decimal"></label><button id="evRateSave" type="button" class="secondary">保存单价</button></div>
+<p class="note">单价照 Genesis 账单上的 EV Low Day / EV Low Night 填（不含 GST）。建议金额 = (白天电量 × 白天单价 + 夜间电量 × 夜间单价) × 1.15。</p>
+<nav class="subtabs" id="evTabs" role="tablist" aria-label="财年"></nav>
+<div class="scroll"><table id="evTable"></table></div>
+<div class="actions"><button id="evApply" type="button">填入表格</button><span class="note" id="evNote" role="status" aria-live="polite"></span></div></div></div>
+<div class="hi-shared" id="hiTermsActions" hidden><div class="actions"><button id="termsSave" type="button">保存条款</button><span class="note" id="termsStatus" role="status" aria-live="polite"></span></div></div>
+<div id="billResult" hidden></div>
+</section>
+</div>
+<div id="homeReport">
+<section class="card home">
+<nav class="subtabs" id="hoTabs" role="tablist" aria-label="财年"></nav><select id="hoYear" hidden></select>
+<div class="toolbar-inline">
+<span id="hoStatus" role="status" aria-live="polite"></span>
+<button id="hoCopy" class="secondary" type="button" style="margin-left:auto">复制</button>
+</div>
+<div class="scroll home-scroll"><table id="hoTable"></table></div>
+<p class="note">NZD。空白＝未录入，0 有效；年份以结束年命名（2026＝2025/26）；EV charge 自 2025/26 起单列，电费不含充电。</p>
+</section>
+</div>
+</div>
+<div id="tabHistory" hidden>
+<div class="page-head"><div><h1>开票</h1><p class="page-sub">本地保存的草稿可以继续编辑或直接发送；开出的发票在下面</p></div></div>
+<div class="actions"><span class="note" id="hxStatus" role="status" aria-live="polite"></span></div>
+<section class="card hx-block"><div class="section-title"><h2>本地保存</h2><span>只保存在本机，没有上传到 Xero；点“继续编辑”去开票页接着改</span></div><div class="scroll"><table id="hxLocal"></table></div></section>
+<section class="card hx-block"><div class="section-title"><h2>已发送发票</h2><span>已开出的发票；状态是“Xero 草稿”的还没发出，可以在这里发送</span></div><div class="scroll"><table id="hxSent"></table></div></section>
+<div class="modal" id="hxModal" role="dialog" aria-modal="true" aria-labelledby="hxModalTitle" hidden>
+<div class="modal-box"><h2 id="hxModalTitle">确认发送？</h2><p id="hxModalText"></p>
+<div class="hx-sched"><span class="sp-label">定时发送（新西兰时间，可不填）</span><span id="hxSchedule" data-sp></span></div>
+<p class="ov-warn" id="hxModalErr" role="alert" hidden></p>
+<div class="actions"><button id="hxConfirm" type="button">确认发送</button><button id="hxCancel" class="secondary" type="button">取消</button></div></div>
+</div>
+</div>
+<div id="tabInvoice" hidden>
+<div class="page-head"><div><h1>开票</h1><p class="page-sub">Xero 发票 · 联系人、发票号、之前开过的内容和 code 都会记住</p></div></div>
+<p class="note" id="invXeroNote"></p>
+<section class="inv-sheet" id="invForm">
+<div class="inv-grid">
+<label class="combo inv-contact">联系人 <input id="invSearch" role="combobox" aria-expanded="false" aria-controls="invList" aria-autocomplete="list" autocomplete="off" placeholder="输入或粘贴名称；系统里没有的会保存为新联系人"><ul id="invList" class="combo-list" role="listbox" hidden></ul></label>
+<label>邮箱 <input id="invEmail" type="email" autocomplete="off" placeholder="直接发送要用"></label>
+<label>开票日期 <input type="date" id="invDate"></label>
+<div class="sp-field" title="选好后点“开票”，到这个时间才会去 Xero 开票；不填就是马上开"><span class="sp-label">定时发送（新西兰时间）</span><span id="invSchedule" data-sp></span><span class="quick"><button class="secondary clear" type="button" id="invScheduleClear">清除</button></span></div>
+<label>到期日 <input type="date" id="invDue"><span class="quick" role="group" aria-label="到期日快捷选择"><button class="secondary clear" type="button" data-due="1">次日</button><button class="secondary clear" type="button" data-due="7">一周</button><button class="secondary clear" type="button" data-due="14">两周</button></span></label>
+<label>发票号 <input id="invNumber" autocomplete="off"></label>
+<label>参考 <input id="invRef" autocomplete="off"></label>
+<span id="invTaxHome" hidden><select id="invTax" aria-label="整张发票的金额是否含税" title="Include：填的单价已含 GST；Exclude：GST 另加；No Tax：不计税"><option value="Inclusive">Include</option><option value="Exclusive">Exclude</option><option value="NoTax">No Tax</option></select></span>
+<p class="note" id="invNumNote"></p>
+</div>
+<div class="scroll inv-table"><table id="invLines"></table></div>
+<datalist id="invCodes"></datalist>
+<div class="inv-foot">
+<div class="inv-foot-l"><button id="invAddLine" class="secondary" type="button">加一行</button>
+<div class="chips-box"><span class="note" id="invChipHint">这个联系人之前开过的内容（点一下加一行，可多选）</span><div class="chips" id="invChips" role="group" aria-label="之前开过的内容"></div></div></div>
+<dl class="inv-totals" id="invTotals"></dl>
+</div>
+<div class="terms-bar" id="invTermsBar" hidden><span class="note">关联词</span><div class="tm-main" id="invTermsMain" role="group" aria-label="关联词主菜单"></div><div class="tm-panel" id="invTermsPanel" hidden></div></div>
+<div class="actions inv-actions"><div class="inv-msg"><span class="note" id="invEditNote" hidden></span><button id="invDelDraft" class="secondary mini" type="button" hidden>删除草稿</button><span class="note" id="invStatus" role="status" aria-live="polite"></span></div><div class="inv-btns"><button id="invSave" class="secondary" type="button" title="只保存在本机，不会上传到 Xero">保存</button><button id="invIssue" class="btn-issue" type="button">开票</button></div></div>
+</section>
+<div class="modal" id="invModal" role="dialog" aria-modal="true" aria-labelledby="invModalTitle" hidden>
+<div class="modal-box"><h2 id="invModalTitle">怎么发送这张发票？</h2><p id="invModalSum" class="note"></p><p id="invModalNew" class="ov-warn" hidden></p>
+<div class="modal-choices">
+<button id="invManual" class="secondary" type="button"><strong>手动发送</strong><span>存成 Xero 草稿，你到 Xero 里检查后自己点发送</span></button>
+<button id="invSend" type="button"><strong>直接发送</strong><span id="invSendHint">先在 Xero 建草稿，再批准，再立刻发邮件给联系人，发出后不能撤回</span></button>
+</div>
+<p class="ov-warn" id="invModalErr" role="alert" hidden></p>
+<div class="actions"><button id="invCancel" class="secondary" type="button">取消</button></div></div>
+</div>
+</div>
+<div id="tabTerms" hidden>
+<div class="page-head"><div><h1>发票</h1><p class="page-sub">关联词 · 自己加主菜单、二级菜单、三级菜单；开票页里：点主菜单，二级菜单和三级菜单是可以多选的下拉框，选中的词按顺序连成一条开票内容（如 Mainfreight Week），光标停在后面让你补数字；code、单价可以在这里预设，也可以留空到开票页再填</p></div></div>
+<section class="card" id="termsEditor">
+<div class="actions"><span class="note" id="trStatus" role="status" aria-live="polite"></span></div>
+<div id="trTabs" class="tr-tabs" role="tablist" aria-label="主菜单"></div>
+<div id="trTree" class="tr-tree" role="tabpanel" aria-label="所选主菜单的内容"></div>
+</section>
+</div>
+<div id="tabSettings" hidden>
+<div class="page-head"><div><h1>设置</h1><p class="page-sub" id="setSub">登入 · 指纹登入</p></div></div>
+<div id="setLogin">
+<section class="card" id="passkeyCard">
+<div class="section-title"><h2>指纹登入</h2><span id="pkState"></span></div>
+<p class="note" id="pkNote">用手机或电脑的指纹、面容或设备解锁来登入，不需要密码。</p>
+<div class="fields"><label>名称 <input id="pkName" placeholder="例如 iPhone" autocomplete="off"></label><button id="pkAdd" type="button">添加指纹</button><button id="pkToggle" class="secondary" type="button" hidden></button><button id="pkLogout" class="secondary" type="button" hidden>退出登入</button></div>
+<div class="scroll"><table id="pkList"></table></div>
+<p class="note" id="pkStatus" role="status" aria-live="polite"></p>
+</section>
+</div>
+<div id="setXero" hidden>
+<section class="card" id="invContactsCard">
+<div class="section-title"><h2>开票联系人</h2><span>从 Xero 下载已有联系人，开票页输入名称时可以搜索选择</span></div>
+<div class="actions"><button id="invXeroContacts" class="secondary" type="button">从 Xero 下载联系人</button><span class="note" id="invContactsMsg" role="status" aria-live="polite"></span></div>
+</section>
+<section class="card" id="xeroDetails">
+<div class="section-title"><h2>{{ 'Xero 共用只读连接' if shared_xero else 'Xero 独立只读连接' }}</h2></div>
+<p id="xeroStatus">尚未连接</p>
+<p class="note">{% if shared_xero %}共用工资 App 的 Accounting 只读授权，公司固定为原工资公司。{% else %}在 Xero Developer 创建独立 OAuth App，回调地址：<code>{{ redirect_uri }}</code>。{% endif %}</p>
+<form id="xeroForm">
+<label>Client ID <input id="clientId" autocomplete="off" required></label>
+<label>Client Secret <input id="clientSecret" type="password" autocomplete="new-password" required></label>
+<button>保存配置</button>
+</form>
+<div class="mapping"><a href="/xero/connect" class="button secondary">前往 Xero 授权</a></div>
+<div class="mapping">
+<label>授权公司 <select id="company"></select></label>
+<button id="chooseCompany" class="secondary">确认公司</button>
+</div>
+<fieldset id="types">
+<legend>代理运费纳入类型（仅科目 code 220）</legend>
+<label><input type="checkbox" value="ACCPAYPAYMENT"> 付供应商账单</label>
+<label><input type="checkbox" value="ACCRECPAYMENT"> 收客户发票款</label>
+<label><input type="checkbox" value="SPEND"> 银行直接支出</label>
+<label><input type="checkbox" value="RECEIVE"> 银行直接收入</label>
+</fieldset>
+<button id="saveTypes" class="secondary">确认类型</button>
+</section>
+</div>
+</div>
+</main>
+</div>
+<script>const CSRF={{ csrf|tojson }};</script>
+<script src="/static/app.js?v=20261112-gst9"></script>
+<script src="/static/overview.js?v=20261110l"></script>
+<script src="/static/payroll.js?v=20261112d"></script>
+<script src="/static/home.js?v=20261113a"></script>
+<script src="/static/expr.js?v=20261111b"></script>
+<script src="/static/schedule.js?v=20261115a"></script>
+<script src="/static/invoice.js?v=20261115b"></script>
+<script src="/static/terms.js?v=20261112b"></script>
+<script src="/static/history.js?v=20261115b"></script>
+<script src="/static/webauthn.js?v=20261110a"></script>
+<script src="/static/passkey.js?v=20261110a"></script>
+</body>
+</html>

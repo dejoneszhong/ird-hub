@@ -1,0 +1,3 @@
+FROM xero-payroll-helper:0.1.0
+COPY --chown=node:node src/gst-broker /app/src/gst-broker
+CMD ["node", "src/gst-broker/main.ts"]

@@ -1,0 +1,31 @@
+# 密钥与凭据
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+**/secrets/
+
+# 本地数据与备份（含真实工资/客户数据）
+backups/
+**/backups/
+data/
+**/data/
+*.tgz
+*.xlsx
+*.sqlite*
+*.log
+
+# 依赖/构建/缓存
+node_modules/
+dist/
+__pycache__/
+*.pyc
+*.tsbuildinfo
+.worktrees/
+.claude/
+
+# 编辑器与系统
+.DS_Store
+.idea/
+.vscode/

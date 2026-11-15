@@ -1,0 +1,99 @@
+{
+  "payRunID": "e1e889e4-d574-4224-b4e7-d962346ae3a1",
+  "payrollCalendarID": "26b073f2-b77f-4c5b-8938-88bc3c364a7b",
+  "periodStartDate": "2017-05-05T00:00:00",
+  "periodEndDate": "2017-05-11T00:00:00",
+  "paymentDate": "2017-05-12T00:00:00",
+  "totalCost": 547.07,
+  "totalPay": 266.72,
+  "payRunStatus": "Draft",
+  "payRunType": "Scheduled",
+  "calendarType": "Weekly",
+  "postedDateTime": null,
+  "paySlips": [
+    {
+      "paySlipID": "382d1755-cbfe-4e5a-a5a9-27b9015d00c5",
+      "employeeID": "641aa9ab-aef5-4e7f-8833-540cc64dbf75",
+      "lastEdited": "2017-06-22T02:14:00",
+      "firstName": "Jack",
+      "lastName": "Allan",
+      "totalEarnings": 480.77,
+      "grossEarnings": 455.77,
+      "totalPay": 278.72,
+      "totalEmployerTaxes": 44.68,
+      "totalEmployeeTaxes": 89.05,
+      "totalDeductions": 25,
+      "totalReimbursements": 12,
+      "paymentMethod": "Electronically",
+      "earningsLines": [
+        {
+          "earningsLineID": "93870cba-0127-474c-bbb4-9b4862a42249",
+          "earningsRateID": "f3e7b74d-7bad-4a1c-b864-996069fbaf14",
+          "displayName": "Ordinary Time",
+          "ratePerUnit": 10,
+          "numberOfUnits": 35,
+          "amount": 350,
+          "isSystemGenerated": false
+        }
+      ],
+      "deductionLines": [
+        {
+          "deductionTypeID": "87212f00-9979-4831-999f-0f6312b2a8bc",
+          "displayName": "KiwiSaver Voluntary Contributions",
+          "amount": 30
+        }
+      ],
+      "employeeTaxLines": [
+        {
+          "taxLineID": "7c9093b7-5e6d-4ebb-9d32-21c05ed43202",
+          "description": null,
+          "amount": 364.96,
+          "globalTaxTypeID": 11,
+          "manualAdjustment": false
+        }
+      ],
+      "employerTaxLines": [
+        {
+          "taxLineID": "c9eeeeef-8061-4cec-974c-a8295e11018e",
+          "description": null,
+          "amount": 8.22,
+          "globalTaxTypeID": 10,
+          "manualAdjustment": false
+        }
+      ],
+      "superannuationLines": [
+        {
+          "superannuationTypeID": "0af29c97-2db1-40e5-8e7b-c80e84ee925c",
+          "displayName": "Kiwisaver",
+          "amount": 47.07,
+          "percentage": 3
+        }
+      ],
+      "statutoryDeductionLines": [
+        {
+          "statutoryDeductionTypeID": "13faac37-55ee-4c86-9bbe-69bba0f2cd4d",
+          "amount": 47.07
+        }
+      ],
+      "paymentLines": [
+        {
+          "paymentLineID": "f40a101a-736e-43d2-9406-0b663bf21447",
+          "amount": 1176.97,
+          "accountNumber": "0607050201419000",
+          "accountName": "Casual Picker"
+        }
+      ],
+      "taxSettings": {
+        "periodUnits": 1,
+        "periodType": "weeks",
+        "taxCode": "M",
+        "lumpSumTaxCode": "S",
+        "lumpSumAmount": null
+      },
+      "grossEarningsHistory": {
+        "daysPaid": 5,
+        "unpaidWeeks": 0
+      }
+    }
+  ]
+}
