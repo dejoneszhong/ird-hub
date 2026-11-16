@@ -729,5 +729,12 @@
 - 变更：`gst/invoicing.py` 新增 `COST_ACCOUNTS`（2026-11-16 Xero 科目表快照，58 个成本/费用类科目）与 `cost_account_error`，在 `clean_invoice` 里拦截“成本类科目 + GST（非 NoTax）”，立即开票/定时登记/开票记录发送都会经过；`/api/invoice` 返回 `costAccounts`；`static/invoice.js` 的 `badLine()` 在弹确认框前提示（`?v=20261116a`）；`test_app.py` 新增 CostAccountTests，并把 3 处样例科目 220/260 改为 223/201。
 - 验证：隔离镜像 `unittest test_app` 119 项全过；`docker compose --env-file ... -f compose.yaml up -d --build web` 重建 gst-return 后，线上容器内校验 220+GST 被拦、223 / 220 无 GST / 220 NoTax 放行。
 - 影响：只拦“已知成本类科目 + 勾 GST”；收入科目、未知科目代码仍由 Xero 裁决。科目表有变动须手动更新 COST_ACCOUNTS 快照。数据卷未动。
-- 下一步：可选更新 GitHub 备份快照（含 broker policy.ts 与本轮 gst 改动）。
+- 下一步：无（GitHub 备份已更新，见下一节）。
+- 阻塞：无。
+
+## 2026-11-16 GitHub 备份更新
+- 变更：推送 d7b948c 到 `dejoneszhong/ird-hub` main（含科目校验、broker 多行描述修复、payroll/.env.example、STATUS）；推送前 fetch 确认无分叉（0/0）。payroll 嵌套仓库文件仍用 hash-object + update-index 写入根仓库索引。
+- 验证：push 成功 4806c28..d7b948c；暂存区仅 9 个预期文件，.env.example 为占位模板无真实值。
+- 影响：仅远端备份；PN64 仍是主源。
+- 下一步：无。
 - 阻塞：无。
