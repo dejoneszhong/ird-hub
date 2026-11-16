@@ -702,3 +702,32 @@
 - **影响**：项目文件无改动。
 - **next**：用户核对部署密钥已加到 dejoneszhong/ird-hub 且勾选写权限；通过后初始化根仓库（排除 .env/data/backups/node_modules，payroll 以文件快照并入）并推送 main。
 - **阻塞**：等待 GitHub 接受部署密钥。
+
+## 2026-11-15 GitHub 备份已推送（de-18dae0b6）
+
+- **变更**：ird-hub 根目录新建 git（main，remote origin=git@github-ird-hub:dejoneszhong/ird-hub.git，部署密钥 ~/.ssh/id_ed25519_github_ird-hub，dejones-claude 账号）；首个提交 4806c28 已推送，161 个文件 1.5M。根 `.gitignore` 排除 .env/data/backups/node_modules/xlsx/tgz 等。payroll 因自带 .git，以工作区文件快照并入（用 update-index 逐文件加入；其 git 历史与 38 项未提交改动按现状快照，未提交到 payroll 自己的仓库，其 .git 未改动）。
+- **验证**：加入前扫描暂存内容无密钥/token 模式；ls-remote 确认远端 main = 4806c28。
+- **影响**：根目录出现 `.git`；之后在根仓库用 `git -c safe.directory=/opt/docker/ird-hub` 操作（目录属主 dejones，未改全局 git 配置）。payroll 子仓库后续改动需重新快照才会进 GitHub。
+- **next**：后续备份用同样方式增量提交（新增 payroll 文件需 update-index 方式）。**阻塞**：无
+
+## 2026-11-16 broker 放行发票行描述换行；INV-0914 定时失败原因（de-18dae0b6）
+
+- **事实**：INV-0914 定时 09:00 触发后被 broker 400 拒绝（行描述含换行，`policy.ts` 的 `text()` 禁控制字符），Xero 与本地均未生成发票，号未占用；gst 页允许多行描述，两边不一致（非定时功能所致）。
+- **变更**：`payroll/src/gst-broker/policy.ts` 新增 `descText`：仅发票行 description 允许 `\n`（CRLF 归一为 LF），其余控制字符、空内容、>200 字符仍拒绝；其他字段（含 reference）不变。`tests/adapters/gst-broker.test.ts` 新增用例。已重建并重启 `gst-accounting-broker`（`docker compose -f compose.gst-broker.yaml build/up -d --no-deps broker`）。
+- **验证**：tsc 通过；broker 两个测试文件 12/12；容器内含新代码、健康；只读通道经 gst 查 INV-0913 正常。未调用写接口、未重开发票。
+- **影响**：broker 重启一次（只读/开票写接口短暂不可用）。payroll 该文件仍是未提交现场；GitHub 快照（4806c28）不含本次改动。
+- **next**：用户在开票记录移除失败的定时任务后重新定时/开票 INV-0914；如需，再更新 GitHub 快照。**阻塞**：无
+
+## 2026-11-16 GRABME 默认科目改为 223
+- 变更：Xero 新建收入科目 223 Local Freight（15% GST on Income，用户建）；invoicing.json 中 GRABME LTD 的 codes 改为 ["223"]，两条模板 code 均改 223（原有 202）。
+- 验证：读回确认；INV-0914 已以 223 开出（xero=sent）。
+- 影响：仅此联系人默认科目；历史发票 INV-0913（202）未动。
+- 下一步：可选加“成本类科目 + GST”提前校验（已在下一节完成）。
+- 阻塞：无。
+
+## 2026-11-16 开票提前校验成本类科目 + GST
+- 变更：`gst/invoicing.py` 新增 `COST_ACCOUNTS`（2026-11-16 Xero 科目表快照，58 个成本/费用类科目）与 `cost_account_error`，在 `clean_invoice` 里拦截“成本类科目 + GST（非 NoTax）”，立即开票/定时登记/开票记录发送都会经过；`/api/invoice` 返回 `costAccounts`；`static/invoice.js` 的 `badLine()` 在弹确认框前提示（`?v=20261116a`）；`test_app.py` 新增 CostAccountTests，并把 3 处样例科目 220/260 改为 223/201。
+- 验证：隔离镜像 `unittest test_app` 119 项全过；`docker compose --env-file ... -f compose.yaml up -d --build web` 重建 gst-return 后，线上容器内校验 220+GST 被拦、223 / 220 无 GST / 220 NoTax 放行。
+- 影响：只拦“已知成本类科目 + 勾 GST”；收入科目、未知科目代码仍由 Xero 裁决。科目表有变动须手动更新 COST_ACCOUNTS 快照。数据卷未动。
+- 下一步：可选更新 GitHub 备份快照（含 broker policy.ts 与本轮 gst 改动）。
+- 阻塞：无。

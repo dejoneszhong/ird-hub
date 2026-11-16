@@ -127,6 +127,16 @@ def line_amounts(qty, price, disc, gst, mode):
     return net, (net * GST_RATE).quantize(Q2, ROUND_HALF_UP)
 
 
+# Xero 科目表快照（2026-11-16）：成本/费用类科目不能带销项 GST（OUTPUT2），否则 Xero 会拒收。科目表有变动时更新这里。
+COST_ACCOUNTS = {'210': 'Purchases', '211': 'Purchase - Milk Powder', '212': 'Overseas Purchase', '220': 'Freight Cost', '221': 'Direct Overseas Freight Cost', '222': 'Customs Clearance', '250': 'Opening Stock', '252': 'Opening Work in Progress', '259': 'Stock Variance', '260': 'Closing Stock', '262': 'Closing Work in Progress', '285': 'Accident Compensation Levy', '287': 'Accountancy Fees', '289': 'Advertising', '300': 'Bad Debts', '302': 'Bank Charges', '303': 'Body Corporate', '304': 'Credit Card Charges', '310': 'Commission', '313': 'Computer Expenses', '320': "Directors' Fees", '325': 'Donations', '326': 'Entertainment Deductible', '327': 'Entertainment Non Deductible', '329': 'Freight & Courier', '335': 'General Expenses', '336': 'Home Office Costs', '340': 'Insurance', '351': 'Interest on Loans', '353': 'Interest on Overdraft', '359': 'Interest Other', '361': 'Equipment Hire', '376': 'Legal Expenses', '382': 'Licences & Registrations', '384': 'Light Power & Heating', '406': 'Minor Assets', '410': 'Motor Vehicle Expenses', '414': 'Printing & Stationery', '425': 'Office Expense', '440': 'Rates', '441': 'Rent', '450': 'Repairs & Maintenance', '452': 'Resource Material', '454': 'Security', '462': 'Subscriptions', '464': 'Telephone, Tolls & Internet', '469': 'Travel Local', '470': 'Travel Overseas', '473': 'Kiwisaver', '474': 'Wages & Salaries', '475': 'Shareholder Employee Salaries', '476': 'Non-deductible Subsidy Salary', '477': 'Depreciation', '478': 'Loss on Sale of Fixed Assets', '480': 'Tax Expense', '485': 'Non Deductible Expenses', '486': 'Staff Welfare / Employee Benefits', '500': 'Stripe Fees'}
+
+
+def cost_account_error(code, gst, mode):
+    if gst and mode != 'NoTax' and code in COST_ACCOUNTS:
+        return f'科目 {code}（{COST_ACCOUNTS[code]}）是成本/费用类科目，不能带销项 GST：请改用收入科目（如 223 Local Freight），或取消这一行的 GST'
+    return ''
+
+
 def clean_invoice(inv, contact):
     mode = inv.get('taxMode') or 'Exclusive'
     if mode not in TAX_MODES:
@@ -142,6 +152,9 @@ def clean_invoice(inv, contact):
         if disc > 100:
             raise ValueError('折扣不能超过 100%')
         gst = bool(ln.get('gst', True))
+        err = cost_account_error(_code(ln.get('code')), gst, mode)
+        if err:
+            raise ValueError(err)
         net, tax = line_amounts(qty, price, disc, gst, mode)
         lines.append({'description': desc, 'code': _code(ln.get('code')), 'quantity': _money(qty, '数量'),
                       'unitAmount': _money(price, '单价'), 'discount': _money(disc, '折扣'), 'gst': gst, 'net': str(net), 'tax': str(tax)})

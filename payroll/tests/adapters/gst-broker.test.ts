@@ -43,3 +43,10 @@ test('contact by name or id (exactly one), tax mode and discount',()=>{
   assert.throws(()=>buildInvoiceDraft({...draftBase,lines:[{description:'a',quantity:1,unitAmount:100,gst:true,discount:101}]} as Record<string,unknown>),/DRAFT_INVALID/);
 });
 
+test('invoice line description may be multi-line, other control characters stay rejected',()=>{
+  const mk=(d:string)=>buildInvoiceDraft({...draftBase,lines:[{description:d,quantity:1,unitAmount:30,gst:true}]} as Record<string,unknown>) as {payload:Record<string,any>};
+  assert.equal(mk('Delivery\n11 Nov - Kāinga Ora').payload.LineItems[0].Description,'Delivery\n11 Nov - Kāinga Ora');
+  assert.equal(mk('a\r\nb').payload.LineItems[0].Description,'a\nb');
+  for(const bad of ['a\u0000b','a\u001bb','a\tb','\n\n','x'.repeat(201)])assert.throws(()=>mk(bad),/DRAFT_INVALID/);
+  assert.throws(()=>buildInvoiceDraft({...draftBase,reference:'a\nb'} as Record<string,unknown>),/DRAFT_INVALID/);
+});

@@ -163,7 +163,7 @@ def invoice_data():
     import invoicing
     d=_invoicing()
     draft=bool(s.broker_status().get('invoiceWrite'))
-    return {'contacts':sorted(d['contacts'].values(),key=lambda c:c['name'].lower()),'invoices':d['invoices'][-100:][::-1],'terms':d['terms'],'drafts':d['drafts'],'next':{c['id']:_free_next(invoicing.next_number(c['lastInvoice'])) for c in d['contacts'].values()},'xero':{'contacts':True,'draft':draft,'note':XERO_DRAFT_NOTE if draft else XERO_NO_WRITE_NOTE}}
+    return {'contacts':sorted(d['contacts'].values(),key=lambda c:c['name'].lower()),'invoices':d['invoices'][-100:][::-1],'terms':d['terms'],'drafts':d['drafts'],'next':{c['id']:_free_next(invoicing.next_number(c['lastInvoice'])) for c in d['contacts'].values()},'costAccounts':invoicing.COST_ACCOUNTS,'xero':{'contacts':True,'draft':draft,'note':XERO_DRAFT_NOTE if draft else XERO_NO_WRITE_NOTE}}
 
 @app.get('/api/invoice/terms')
 def invoice_terms():

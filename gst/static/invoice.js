@@ -315,6 +315,8 @@ function badLine(){
     for(const [k,n] of [['quantity','数量'],['unitAmount','单价'],['discount','折扣']])if(!Number.isFinite(invExpr(rows[i][k])))return `第 ${i+1} 行的${n}不对：只能填数字或算式`;
     if(!rows[i].unitAmount.trim())return `第 ${i+1} 行还没填单价`;
     if(!rows[i].description.trim())return `第 ${i+1} 行还没填内容`;
+    const cc=String(rows[i].code||'').trim(),ca=state&&state.costAccounts&&state.costAccounts[cc];
+    if(ca&&rows[i].gst!==false&&mode()!=='NoTax')return `第 ${i+1} 行的科目 ${cc}（${ca}）是成本/费用类，不能带销项 GST：请改用收入科目（如 223 Local Freight），或取消这一行的 GST`;
   }
   return '';
 }

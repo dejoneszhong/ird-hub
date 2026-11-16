@@ -7,6 +7,23 @@ import sources as s
 from app import app
 from openpyxl import Workbook
 
+class CostAccountTests(unittest.TestCase):
+    """成本/费用类科目带销项 GST 会被 Xero 拒收：开票前先挡住。"""
+    def inv(self,code,gst=True,mode='Inclusive'):
+        return {'taxMode':mode,'number':'INV-1','date':'2026-11-16','lines':[{'description':'x','code':code,'quantity':'1','unitAmount':'30','gst':gst}]}
+    def test_cost_account_with_gst_rejected(self):
+        import invoicing
+        with self.assertRaises(ValueError) as cm:invoicing.clean_invoice(self.inv('220'),{'id':'c','name':'n'})
+        self.assertIn('220',str(cm.exception));self.assertIn('223',str(cm.exception))
+    def test_allowed_cases(self):
+        import invoicing
+        c={'id':'c','name':'n'}
+        invoicing.clean_invoice(self.inv('223'),c)
+        invoicing.clean_invoice(self.inv('202'),c)
+        invoicing.clean_invoice(self.inv('220',gst=False),c)
+        invoicing.clean_invoice(self.inv('220',mode='NoTax'),c)
+        invoicing.clean_invoice(self.inv('999'),c)
+
 class MoneyTests(unittest.TestCase):
     def test_zero_overrides(self):
         v,t=effective(dict.fromkeys(KEYS,'12.34'),{'milk_profit':'0.00'})
@@ -422,10 +439,10 @@ class InvoiceTests(unittest.TestCase):
             with c.session_transaction() as sess:h={'X-CSRF-Token':sess['csrf']}
             ct=c.post('/api/invoice/contact',json={'name':'Acme Ltd','email':'a@b.co','lastInvoice':'INV-0041'},headers=h).get_json()
             self.assertEqual(c.get('/api/invoice').get_json()['next'][ct['id']],'INV-0042')
-            body={'contactId':ct['id'],'number':'INV-0042','date':'2026-11-10','due':'2026-11-24','lines':[{'description':'Freight','code':'200','quantity':'1','unitAmount':'100','gst':True},{'description':'Handling','code':'260','quantity':'2','unitAmount':'5'}]}
+            body={'contactId':ct['id'],'number':'INV-0042','date':'2026-11-10','due':'2026-11-24','lines':[{'description':'Freight','code':'200','quantity':'1','unitAmount':'100','gst':True},{'description':'Handling','code':'201','quantity':'2','unitAmount':'5'}]}
             r=c.post('/api/invoice/save',json=body,headers=h);self.assertEqual(r.status_code,200);self.assertEqual(r.get_json()['next'],'INV-0043')
             d=c.get('/api/invoice').get_json();k=d['contacts'][0]
-            self.assertEqual((k['lastInvoice'],k['codes'],[t['description'] for t in k['templates']]),('INV-0042',['260','200'],['Handling','Freight']))
+            self.assertEqual((k['lastInvoice'],k['codes'],[t['description'] for t in k['templates']]),('INV-0042',['201','200'],['Handling','Freight']))
             self.assertEqual(c.post('/api/invoice/save',json=body,headers=h).status_code,400)  # 同一联系人发票号不能重复
             self.assertEqual(c.post('/api/invoice/contact',json={'name':'acme ltd'},headers=h).status_code,400)
             self.assertIn('Acme Ltd',c.get('/api/invoice/contacts.csv').get_data(as_text=True))
@@ -876,7 +893,7 @@ class MultilineDescriptionTests(unittest.TestCase):
     DESC='Delivery for DB\n3 Nov - SecuitEase\n  5 Nov -   Te Papa \n\n'
     def inv(self,desc=None):
         return {'contactName':'Daily Bread','date':'2026-11-10','due':'2026-11-24','number':'INV-1','taxMode':'Inclusive',
-                'lines':[{'description':self.DESC if desc is None else desc,'code':'220','quantity':'2','unitAmount':'30','gst':True}]}
+                'lines':[{'description':self.DESC if desc is None else desc,'code':'223','quantity':'2','unitAmount':'30','gst':True}]}
     def test_invoice_keeps_line_breaks_and_cleans_blanks(self):
         out=invoicing.clean_invoice(self.inv(),{'id':'c1','name':'Daily Bread'})
         self.assertEqual(out['lines'][0]['description'],'Delivery for DB\n3 Nov - SecuitEase\n5 Nov - Te Papa')

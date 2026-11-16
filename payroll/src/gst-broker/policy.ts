@@ -16,6 +16,12 @@ const text=(v:unknown,max:number,required=true):string=>{
   if(v===undefined||v===null||v==='') {if(required)throw Error('DRAFT_INVALID');return '';}
   if(typeof v!=='string'||v.length>max||/[\u0000-\u001f]/.test(v)||(required&&!v.trim()))throw Error('DRAFT_INVALID');return v.trim();
 };
+/** 发票行描述允许换行（Xero 行描述本身支持多行）；其余控制字符仍拒绝。CRLF 统一成 LF。 */
+const descText=(v:unknown,max:number):string=>{
+  if(typeof v!=='string')throw Error('DRAFT_INVALID');
+  const s=v.replace(/\r\n/g,'\n');
+  if(s.length>max||/[\u0000-\u0009\u000b-\u001f]/.test(s)||!s.trim())throw Error('DRAFT_INVALID');return s.trim();
+};
 const num=(v:unknown,min:number,max:number,strictPositive=false):number=>{
   if(typeof v!=='number'||!Number.isFinite(v)||v<min||v>max||(strictPositive&&v<=0))throw Error('DRAFT_INVALID');return v;
 };
@@ -43,7 +49,7 @@ export function buildInvoiceDraft(data: Record<string, unknown>): {payload: Reco
     const l=raw as Record<string,unknown>;for(const k of Object.keys(l))if(!['description','quantity','unitAmount','accountCode','gst','discount'].includes(k))throw Error('DRAFT_INVALID');
     const code=text(l.accountCode,20,false);if(code&&!/^[A-Za-z0-9._-]{1,20}$/.test(code))throw Error('DRAFT_INVALID');
     if(typeof l.gst!=='boolean')throw Error('DRAFT_INVALID');
-    return {Description:text(l.description,200),Quantity:num(l.quantity,0,1_000_000,true),UnitAmount:num(l.unitAmount,0,1_000_000_000),...(code?{AccountCode:code}:{}),TaxType:(taxMode!=='NoTax'&&l.gst)?'OUTPUT2':'NONE',...(l.discount!==undefined&&num(l.discount,0,100)>0?{DiscountRate:l.discount as number}:{})};
+    return {Description:descText(l.description,200),Quantity:num(l.quantity,0,1_000_000,true),UnitAmount:num(l.unitAmount,0,1_000_000_000),...(code?{AccountCode:code}:{}),TaxType:(taxMode!=='NoTax'&&l.gst)?'OUTPUT2':'NONE',...(l.discount!==undefined&&num(l.discount,0,100)>0?{DiscountRate:l.discount as number}:{})};
   });
   const reference=text(data.reference,80,false);
   return {idempotencyKey:key,payload:{Type:'ACCREC',Status:'DRAFT',Contact:contact,Date:date,...(dueDate?{DueDate:dueDate}:{}),InvoiceNumber:text(data.number,40),...(reference?{Reference:reference}:{}),LineAmountTypes:taxMode,LineItems:lines}};
