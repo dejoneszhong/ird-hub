@@ -88,6 +88,8 @@ export interface TuesdayCheckRecord {
   readonly message: string;
   readonly payRunId?: string;
   readonly payRunStatus?: "Draft" | "Posted";
+  /** 仅网页实时检查：已 Posted 时本人 payslip 的税后总额（分），用于过账金额核对。 */
+  readonly totalPayCents?: number;
   readonly lastQuerySucceededAt?: IsoTimestamp;
   readonly lastQueryError?: string;
 }

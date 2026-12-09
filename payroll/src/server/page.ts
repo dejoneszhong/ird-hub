@@ -4,6 +4,7 @@ import type { PayrollWorkflowStatus, PeriodWorkflowRecord, PostState, TuesdayChe
 import type { DraftSnapshot } from "../app/state.ts";
 import { formatZoned } from "../time/auckland.ts";
 import { visibleWorkflow } from "../app/state.ts";
+import { postedOverTransfer } from "../domain/transfer-guard.ts";
 
 export interface PageView {
   readonly now: Date;
@@ -18,6 +19,24 @@ export interface PageView {
   readonly fragment?: boolean;
   /** 左侧栏分页：cycle=每周工资周期，bonus=提交税前 Bonus；不传则两个都显示。 */
   readonly view?: "cycle" | "bonus" | "week";
+  /** 配置的银行自动转账（分），本周没有工具草稿时用于过账金额核对。 */
+  readonly automaticBankTransferCents?: number;
+}
+
+/** Xero 过账税后总额大于“自动转账 + 手工转账”时的醒目警告；data-* 供 gst 页面弹窗使用。 */
+function renderPayAlert(view: PageView, check: TuesdayCheckRecord | undefined): string {
+  const hit = postedOverTransfer({
+    postedTotalPayCents: check?.payRunStatus === "Posted" ? check.totalPayCents : undefined,
+    ...(view.snapshot === undefined ? {} : { snapshot: view.snapshot }),
+    automaticBankTransferCents: view.automaticBankTransferCents ?? 0,
+  });
+  if (hit === undefined) return "";
+  const m = (cents: number) => formatMoney({ cents });
+  return `<section class="pay-alert" role="alert" data-pay-mismatch="${view.period.payPeriodStartDate}:${hit.postedCents}:${hit.transferCents}" data-posted="${m(hit.postedCents)}" data-transfer="${m(hit.transferCents)}" data-diff="${m(hit.postedCents - hit.transferCents)}" data-auto="${m(hit.autoCents)}" data-manual="${m(hit.manualCents)}" data-should="${m(hit.postedCents - hit.autoCents)}">
+    <h2>过账金额大于转账金额</h2>
+    <p>Xero 过账税后 ${m(hit.postedCents)} NZD，转账合计 ${m(hit.transferCents)} NZD（自动 ${m(hit.autoCents)} + 手工 ${m(hit.manualCents)}），多 ${m(hit.postedCents - hit.transferCents)} NZD。</p>
+    <p>先在 Xero 核对本周工资单。确认过账无误时，手工转账应为 ${m(hit.postedCents - hit.autoCents)} NZD。</p>
+  </section>`;
 }
 
 export function renderPage(view: PageView): string {
@@ -177,6 +196,9 @@ function renderFullPage(view: PageView): string {
   .status.action { color:var(--ink); }
   .muted { color:var(--muted); margin:6px 0 0; font-size:13px; }
   .warn { background:var(--warn-bg); padding:18px 20px; border:0; border-radius:2px; margin:16px 0 0; }
+  .pay-alert { border:2px solid #c0392b; color:#c0392b; padding:14px 18px; border-radius:4px; margin:12px 0; }
+  .pay-alert h2 { margin:0 0 6px; font-size:16px; }
+  .pay-alert p { margin:4px 0; }
   .warn ul { margin:0; padding-left:18px; color:var(--warn-ink); }
   .caveat { color:var(--muted); font-size:12px; margin:8px 0 0; }
   .error { color:var(--bad); }
@@ -192,6 +214,7 @@ function renderFullPage(view: PageView): string {
 <main${view.view === "cycle" ? ' class="cols"' : ""}>
   <h1><strong>Weekly Payroll</strong></h1>
   <p class="sub">金额均由 Xero 计算 · ${formatZoned(view.now)}</p>
+  ${renderPayAlert(view, check)}
 
   ${showCycle ? `<section class="hero">
     <h2>本周工资周期</h2>
@@ -463,6 +486,7 @@ export function renderWeekFragment(view: PageView): string {
       <div><span class="kicker">本周工资周期</span><p class="wk-period">${period.payPeriodStartDate} ~ ${period.payPeriodEndDate}<span>付款日 ${period.paymentDate}</span></p></div>
       <dl class="lamps"><div><dt>工资过账</dt><dd>${postingLight}</dd></div><div><dt>Xero 读回</dt><dd>${xeroLight}</dd></div></dl>
     </header>
+    ${renderPayAlert(view, check)}
     <ol class="wk-steps" aria-label="本周工资三步">${step1}${step2}${step3}</ol>
     ${payRunLine}
     ${warnings}

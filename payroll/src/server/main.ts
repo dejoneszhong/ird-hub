@@ -1,3 +1,4 @@
+import { findPaySlip } from "../domain/payrun.ts";
 import { createServer } from "node:http";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { ConfigError, InvalidAmountError, PayrollStopError } from "../domain/errors.ts";
@@ -227,6 +228,7 @@ async function main(): Promise<void> {
         ...(url.searchParams.get("fragment") === "1" ? { fragment: true } : {}),
         ...(url.searchParams.get("view") === "cycle" ? { view: "cycle" as const } : url.searchParams.get("view") === "bonus" ? { view: "bonus" as const } : url.searchParams.get("view") === "week" ? { view: "week" as const } : {}),
         warnings: buildWarnings(config.mode, config.missingIntegrationConfig, config.payPeriodAnchorDate),
+        automaticBankTransferCents: config.automaticBankTransferCents,
       });
       response.writeHead(200, { "content-type": "text/html; charset=utf-8" });
       response.end(html);
@@ -254,7 +256,8 @@ async function main(): Promise<void> {
     const checkedAt = clock.now().toISOString();
     try {
       const payRun = await inspectCurrentPayRun(liveXero!, config, period);
-      return { payPeriodStartDate: period.payPeriodStartDate, checkedAt, ok: true, payRunId: payRun.payRunId, payRunStatus: payRun.payRunStatus, message: `Xero 当前状态：${payRun.payRunStatus}` } as const;
+      const slip = payRun.payRunStatus === "Posted" ? findPaySlip(payRun, config.employeeId) : undefined;
+      return { payPeriodStartDate: period.payPeriodStartDate, checkedAt, ok: true, payRunId: payRun.payRunId, payRunStatus: payRun.payRunStatus, ...(slip === undefined ? {} : { totalPayCents: slip.totalPay.cents }), message: `Xero 当前状态：${payRun.payRunStatus}` } as const;
     } catch (error) {
       const reason = error instanceof PayrollStopError ? error.reason : "POST_NOT_CONFIRMED";
       return { payPeriodStartDate: period.payPeriodStartDate, checkedAt, ok: false, reason, message: error instanceof Error ? error.message : String(error) } as const;

@@ -253,3 +253,11 @@
 - **影响**：无。
 - **下一步**：无。
 - **阻塞**：无。
+
+## 本次变更（2026-12-10 工资过账金额核对警告）
+
+- **变更**：用户要求“双保险”：Xero 已 Posted 的本人税后总额 > 银行自动转账 + 本周需手工转账时醒目警告（防草稿在工具外被改或输错）。payroll：新增 `src/domain/transfer-guard.ts`（`postedOverTransfer`）；网页实时检查在 Posted 时带出 payslip `totalPayCents`；`page.ts` 在本周页与周期页顶部显示红框（含正确的手工转账额 = 过账税后 − 自动转账），带 data-* 供弹窗；未建草稿时按配置的自动转账比较，未配置则不比较。gst：`payroll.js` 见到红框即弹窗（同一周期同一组金额每个浏览器会话弹一次，红框常驻），`payroll.css` 样式；版本号 v=20261210a。只读显示，不改任何金额、不新增 Xero 调用（沿用页面原有的 pay run 读取）。
+- **验证**：payroll `node --test` 174 项通过（新增 3 项），tsc 0 错误；gst unittest 133 项通过；临时实例 + 模拟“过账 1300 / 转账 1000”片段，无头 Chromium 截图弹窗与红框正常；已重建 `xero-payroll-helper` web 与 gst-return（healthy，scheduler 未动）；实测本周（2026-12-07）Posted 949.56 = 587.20 + 362.36，未误报。回滚镜像 `xero-payroll-helper:rollback-pre-payalert-20261210`。
+- **影响**：仅工资页显示；scheduler 与 Telegram 通知未改。
+- **下一步**：本次提交未推送 GitHub，待用户同意。
+- **阻塞**：无。

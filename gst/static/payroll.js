@@ -39,7 +39,18 @@ function put(html,v){
 // 正在填写奖金时，不要用后台更新的内容把输入冲掉
 const editing=()=>{const i=g('bonus');return busy||!!(i&&(i.value!==i.defaultValue||document.activeElement===i))};
 
+// 过账金额大于转账金额（工资服务在片段里放 data-pay-mismatch）：弹窗提醒，同一周期同一组金额每个浏览器会话只弹一次，红框一直留在页面上。
+function payAlert(){
+  const a=document.querySelector('#payrollBox [data-pay-mismatch]');if(!a||g('payAlertModal'))return;
+  const k='payAlert.'+a.dataset.payMismatch;try{if(sessionStorage.getItem(k))return}catch(e){}
+  const d=a.dataset,m=document.createElement('div');
+  m.className='modal';m.id='payAlertModal';m.setAttribute('role','alertdialog');m.setAttribute('aria-modal','true');m.setAttribute('aria-labelledby','payAlertTitle');
+  m.innerHTML=`<div class="modal-box pay-alert-box"><h2 id="payAlertTitle">过账金额大于转账金额</h2><p>Xero 过账税后 <b>${esc(d.posted)}</b> NZD，转账合计 <b>${esc(d.transfer)}</b> NZD（自动 ${esc(d.auto)} + 手工 ${esc(d.manual)}），多 <b>${esc(d.diff)}</b> NZD。</p><p>先在 Xero 核对本周工资单。确认过账无误时，手工转账应为 <b>${esc(d.should)}</b> NZD。</p><div class="hero-actions"><button type="button" id="payAlertOk">知道了</button></div></div>`;
+  const close=()=>{try{sessionStorage.setItem(k,'1')}catch(e){}m.remove()};
+  document.body.appendChild(m);g('payAlertOk').onclick=close;m.addEventListener('keydown',e=>{if(e.key==='Escape')close()});g('payAlertOk').focus();
+}
 function wire(v){
+  payAlert();
   const bank=g('go-bank'),note=g('copy-note');
   if(bank&&bank.dataset.amount&&bank.dataset.period)checkTransfer(bank,note,seq);
   if(bank&&note&&bank.dataset.amount){
