@@ -1,7 +1,7 @@
 import json, os, secrets, time, re, hashlib
 from pathlib import Path
 from datetime import datetime, timezone, timedelta
-from urllib.parse import urlencode, urlparse
+from urllib.parse import urlparse
 from flask import Flask, request, jsonify, render_template, redirect, session, send_file
 from core import *
 import sources as s
@@ -20,9 +20,6 @@ with s.LOCK:
     # 不进仓库、不进日志、不打印。
     shop_key=s.DATA/'shop-broker-key'
     if not shop_key.exists():shop_key.write_text(secrets.token_hex(32));shop_key.chmod(0o600)
-    # Home Assistant 上报 EV 电量用的专用令牌：只能调用 /api/internal/ev-reading，不能读任何数据。
-    ev_key=s.DATA/'ev-push-key'
-    if not ev_key.exists():ev_key.write_text(secrets.token_hex(32));ev_key.chmod(0o600)
 
 @app.before_request
 def guard():
@@ -55,65 +52,62 @@ def error(exc):
 def health():return {'status':'ok'}
 
 @app.get('/')
-def index():return render_template('index.html',csrf=session['csrf'],redirect_uri=os.environ.get('APP_ORIGIN','http://localhost:8092')+'/xero/callback',shared_xero=s.shared_xero())
+def index():return render_template('index.html',csrf=session['csrf'])
 
 @app.get('/api/state')
 def state():
-    c=s.read('xero-config.json',{});tenant=s.read('xero-tenant.json',{})
-    if s.shared_xero():
-        shared=s.broker_status()
-        return {'last':s.read('last.json',None),'milkFile':s.read('milk-file.json',None),'xero':{'shared':True,'configured':not shared.get('error'),'authorized':shared.get('authorized',False),'invoiceWrite':shared.get('invoiceWrite',False),'tenant':tenant.get('tenantName'),'types':s.read('xero-freight-types.json',[]),'error':shared.get('error')}}
-    return {'last':s.read('last.json',None),'milkFile':s.read('milk-file.json',None),'xero':{'configured':bool(c),'authorized':bool(s.read('xero-token.json',{})),'tenant':tenant.get('tenantName'),'types':s.read('xero-freight-types.json',[])}}
+    tenant=s.read('xero-tenant.json',{});shared=s.broker_status()
+    return {'last':s.read('last.json',None),'milkFile':s.read('milk-file.json',None),'xero':{'shared':True,'configured':not shared.get('error'),'authorized':shared.get('authorized',False),'invoiceWrite':shared.get('invoiceWrite',False),'tenant':tenant.get('tenantName'),'types':s.read('xero-freight-types.json',[]),'error':shared.get('error')}}
 
 @app.post('/api/calculate')
 def calculate():
     payload=request.get_json();selected=months(payload['start'],int(payload['count']))
-    with s.LOCK:
-        try:s.sync_nas()
-        except ValueError:pass  # Each milk read reports the current NAS failure; no stale fallback.
-        stamp=datetime.now(timezone.utc).isoformat();result={'id':secrets.token_hex(8),'at':stamp,'months':[],'complete':True,'sourceNotes':{'milkFile':s.read('milk-file.json',None),'milkMappings':s.read('milk-mappings.json',{}),'overrideNotes':s.read('override-notes.json',{}),'xeroTenant':s.read('xero-tenant.json',{}).get('tenantName'),'freightTypes':s.read('xero-freight-types.json',[]),'freightAccountCode':'220','deductionPolicy':'per-order-weight-once-v2','confirmations':s.read('confirmed-inputs.json',{})}}
-        manual={}
-        for month in selected:
-            auto=dict.fromkeys(KEYS);errors=[];detail={}
+    try:s.sync_nas()
+    except ValueError:pass  # Each milk read reports the current NAS failure; no stale fallback.
+    stamp=datetime.now(timezone.utc).isoformat();result={'id':secrets.token_hex(8),'at':stamp,'months':[],'complete':True,'sourceNotes':{'milkFile':s.read('milk-file.json',None),'milkMappings':s.read('milk-mappings.json',{}),'xeroTenant':s.read('xero-tenant.json',{}).get('tenantName'),'freightTypes':s.read('xero-freight-types.json',[]),'freightAccountCode':'220','deductionPolicy':'per-order-weight-once-v2','confirmations':s.read('confirmed-inputs.json',{})}}
+    for month in selected:
+        auto=dict.fromkeys(KEYS);errors=[];detail={}
+        try:
+            shop=s.shop(month);auto.update({k:shop[k] for k in ('goods','deduction')});detail['shop']=shop;errors+=shop['errors']
+        except Exception:errors.append('麦子数据库读取失败；自动商品收入和扣减不可用')
+        for key,fn in [('milk_profit',s.milk),('milk_cost',s.cost),('freight',s.freight)]:
             try:
-                shop=s.shop(month);auto.update({k:shop[k] for k in ('goods','deduction')});detail['shop']=shop;errors+=shop['errors']
-            except Exception:errors.append('麦子数据库读取失败；自动商品收入和扣减不可用')
-            for key,fn in [('milk_profit',s.milk),('milk_cost',s.cost),('freight',s.freight)]:
-                try:
-                    value=fn(month)
-                    if key=='freight':detail['freight']=value;auto[key]=value['value'];errors.extend([value['error']] if value.get('error') else [])
-                    else:auto[key]=value
-                except ValueError as e:errors.append(str(e))
-                except Exception:errors.append(LABELS[KEYS.index(key)]+'来源读取失败，本次自动值不可用')
-            values,totals=effective(auto,manual.get(month,{}))
-            result['months'].append({'month':month,'values':values,'totals':totals,'errors':errors,'details':detail})
-        result['totals']={k:None if any(m['totals'][k] is None for m in result['months']) else money(sum((number(m['totals'][k]) for m in result['months']),D(0))) for k in ('milk','health','all')}
-        result['complete']=result['totals']['all'] is not None
-        def display(v):return '$'+v if v is not None else '待补充'
-        lines=['收入汇总（NZD）','期间：'+(' / '.join(selected)),'计算时间（新西兰）：'+datetime.fromisoformat(stamp).astimezone(ZoneInfo('Pacific/Auckland')).strftime('%Y-%m-%d %H:%M:%S %Z')]
-        for m in result['months']:
-            lines+=['',m['month']]
-            for k,label in zip(KEYS,LABELS):
-                v=m['values'][k];lines.append(f"{label}：{display(v['value'])}"+('（手动值）' if v['source']=='手动' and v['value'] is not None else ''))
-            lines+=['奶粉总收入（利润 + 成本）：'+display(m['totals']['milk']),'保健品相关收入（商品 − 扣减 + 代理运费）：'+display(m['totals']['health'])]
-        lines+=['','期间奶粉总收入：'+display(result['totals']['milk']),'期间保健品相关收入：'+display(result['totals']['health']),'期间合计：'+display(result['totals']['all'])]
-        if not result['complete']:lines+=['数据尚未完整，请补齐待补充项后重新计算。']
-        lines+=['','取数依据：麦子订单创建月份（新西兰）；E2 运费按付款月份及实际付款金额，仅 code 220。']
-        milk_file=result['sourceNotes']['milkFile']
-        if milk_file:
-            lines+=['奶粉源文件：'+milk_file['name'],'源文件更新时间：'+milk_file['sourceUpdatedAt'],'上传时间：'+milk_file['uploadedAt']]
-        else:lines+=['奶粉源文件：尚未上传。']
-        for m in result['months']:
-            if m['errors']:lines+=['',m['month']+' 来源读取 / 待核对说明：']+m['errors']
-        lines+=['','核对记录：'+result['id'],'仅为收入汇总；由会计核对并申报。']
-        names=('January','February','March','April','May','June','July','August','September','October','November','December')
-        table=[['月份','Sales-Milk Powder','Sales-Overseas']]
-        for m in result['months']:
-            y,mo=map(int,m['month'].split('-'))
-            table.append([names[mo-1]+'-'+str(y)[-2:],m['totals']['milk'] or '待补充',m['totals']['health'] or '待补充'])
-        result['accountantTable']=table
-        result['accountantTsv']='\n'.join('\t'.join(row) for row in table)
-        result['text']='\n'.join(lines)
+                value=fn(month)
+                if key=='freight':detail['freight']=value;auto[key]=value['value'];errors.extend([value['error']] if value.get('error') else [])
+                else:auto[key]=value
+            except ValueError as e:errors.append(str(e))
+            except Exception:errors.append(LABELS[KEYS.index(key)]+'来源读取失败，本次自动值不可用')
+        values,totals=effective(auto)
+        result['months'].append({'month':month,'values':values,'totals':totals,'errors':errors,'details':detail})
+    result['totals']={k:None if any(m['totals'][k] is None for m in result['months']) else money(sum((number(m['totals'][k]) for m in result['months']),D(0))) for k in ('milk','health','all')}
+    result['complete']=result['totals']['all'] is not None
+    def display(v):return '$'+v if v is not None else '待补充'
+    lines=['收入汇总（NZD）','期间：'+(' / '.join(selected)),'计算时间（新西兰）：'+datetime.fromisoformat(stamp).astimezone(ZoneInfo('Pacific/Auckland')).strftime('%Y-%m-%d %H:%M:%S %Z')]
+    for m in result['months']:
+        lines+=['',m['month']]
+        for k,label in zip(KEYS,LABELS):
+            lines.append(f"{label}：{display(m['values'][k]['value'])}")
+        lines+=['奶粉总收入（利润 + 成本）：'+display(m['totals']['milk']),'保健品相关收入（商品 − 扣减 + 代理运费）：'+display(m['totals']['health'])]
+    lines+=['','期间奶粉总收入：'+display(result['totals']['milk']),'期间保健品相关收入：'+display(result['totals']['health']),'期间合计：'+display(result['totals']['all'])]
+    if not result['complete']:lines+=['数据尚未完整，请补齐待补充项后重新计算。']
+    lines+=['','取数依据：麦子订单创建月份（新西兰）；E2 运费按付款月份及实际付款金额，仅 code 220。']
+    milk_file=result['sourceNotes']['milkFile']
+    if milk_file:
+        lines+=['奶粉源文件：'+milk_file['name'],'源文件更新时间：'+milk_file['sourceUpdatedAt'],'上传时间：'+milk_file['uploadedAt']]
+    else:lines+=['奶粉源文件：尚未上传。']
+    for m in result['months']:
+        if m['errors']:lines+=['',m['month']+' 来源读取 / 待核对说明：']+m['errors']
+    lines+=['','核对记录：'+result['id'],'仅为收入汇总；由会计核对并申报。']
+    names=('January','February','March','April','May','June','July','August','September','October','November','December')
+    table=[['月份','Sales-Milk Powder','Sales-Overseas']]
+    for m in result['months']:
+        y,mo=map(int,m['month'].split('-'))
+        table.append([names[mo-1]+'-'+str(y)[-2:],m['totals']['milk'] or '待补充',m['totals']['health'] or '待补充'])
+    result['accountantTable']=table
+    result['accountantTsv']='\n'.join('\t'.join(row) for row in table)
+    result['text']='\n'.join(lines)
+    # 读来源（麦子库、Xero、NAS）在锁外进行，免得一次计算挡住开票和定时发送；只有落盘在锁内。
+    with s.LOCK:
         snapshots=s.DATA/'snapshots';snapshots.mkdir(exist_ok=True)
         s.save('snapshots/'+result['id']+'.json',result);s.save('last.json',result)
     return jsonify(result)
@@ -139,10 +133,7 @@ def home_office_upload():
     if upload is None or not (upload.filename or '').lower().endswith('.pdf'):raise ValueError('请上传 PDF 文件')
     raw=upload.read()
     path=bills.save_pdf(base,kind,upload.filename,raw)
-    try:text=bills.extract_text(raw)
-    except ValueError as e:text='';note=str(e)
-    else:note='' if text.strip() else '这份 PDF 没有可读文字（可能是扫描件），请手动输入金额'
-    return jsonify({'saved':f'NAS：Documents/ird-hub/Home Office/{kind}/{path.parent.name}/{path.name}','month':bills.guess_month(kind,text),'suggest':bills.suggest(kind,text),'lines':bills.amount_lines(text),'note':note})
+    return jsonify(bill_result(kind,raw,f'NAS：Documents/ird-hub/Home Office/{kind}/{path.parent.name}/{path.name}'))
 
 def bill_result(kind,raw,saved):
     import bills
@@ -162,8 +153,8 @@ def _invoicing():
 def invoice_data():
     import invoicing
     d=_invoicing()
-    draft=bool(s.broker_status().get('invoiceWrite'))
-    return {'contacts':sorted(d['contacts'].values(),key=lambda c:c['name'].lower()),'invoices':d['invoices'][-100:][::-1],'terms':d['terms'],'drafts':d['drafts'],'next':{c['id']:_free_next(invoicing.next_number(c['lastInvoice'])) for c in d['contacts'].values()},'costAccounts':invoicing.COST_ACCOUNTS,'xero':{'contacts':True,'draft':draft,'note':XERO_DRAFT_NOTE if draft else XERO_NO_WRITE_NOTE}}
+    draft=bool(s.broker_status().get('invoiceWrite'));_tk=_taken()
+    return {'contacts':sorted(d['contacts'].values(),key=lambda c:c['name'].lower()),'invoices':d['invoices'][-100:][::-1],'terms':d['terms'],'drafts':d['drafts'],'next':{c['id']:_free_next(invoicing.next_number(c['lastInvoice']),_tk) for c in d['contacts'].values()},'costAccounts':invoicing.COST_ACCOUNTS,'xero':{'contacts':True,'draft':draft,'note':XERO_DRAFT_NOTE if draft else XERO_NO_WRITE_NOTE}}
 
 @app.get('/api/invoice/terms')
 def invoice_terms():
@@ -223,9 +214,14 @@ def invoice_save():
         d=_invoicing();contact=d['contacts'].get(str(payload.get('contactId') or ''))
         if not contact:raise ValueError('请先选择联系人')
         inv=invoicing.clean_invoice(payload,contact)
-        if any(x['contactId']==contact['id'] and x['number'].lower()==inv['number'].lower() for x in d['invoices']):raise ValueError('这个联系人已经有发票号 '+inv['number']+'，请换一个号')
+        _local_dup(d,inv['number'])
         d['invoices'].append(inv);invoicing.remember(contact,inv);s.save('invoicing.json',d)
     return {'invoice':inv,'contact':contact,'next':_free_next(invoicing.next_number(contact['lastInvoice']))}
+
+def _local_dup(d,number):
+    """发票号在 Xero 全公司唯一，本地记录也按全公司查重，不分联系人。"""
+    hit=next((x for x in d['invoices'] if _numkey(x['number'])==_numkey(number)),None)
+    if hit:raise ValueError('发票号 '+number+' 已经用过（'+hit['contactName']+'），请换一个号')
 
 _ORG_NEXT={'at':0.0,'v':''}
 
@@ -261,6 +257,14 @@ def invoice_xero_lookup():
 @app.post('/api/invoice/xero')
 def invoice_xero():
     payload=request.get_json() or {}
+    # 后台自动核对：请求没带定时，但这张草稿存过定时 → 按草稿的定时登记；那个时间已过则拒绝，绝不悄悄立刻发出
+    if not payload.get('scheduleAt') and payload.get('draftId') and payload.get('mode')=='send':
+        dr=next((x for x in _invoicing()['drafts'] if x['id']==str(payload['draftId'])),None)
+        sa=(dr or {}).get('scheduleAt')
+        if sa:
+            if datetime.strptime(sa,'%Y-%m-%dT%H:%M').replace(tzinfo=NZ).astimezone(timezone.utc)<=datetime.now(timezone.utc)+timedelta(seconds=30):
+                raise ValueError('这张草稿原来设了定时发送（'+sa.replace('T',' ')+' 新西兰时间），现在这个时间已过：请改一个新的定时时间，或清空后再发送')
+            payload['scheduleAt']=sa
     if payload.get('scheduleAt'):return _schedule({'type':'issue','payload':payload},payload['scheduleAt'])
     return _issue(payload)
 
@@ -270,10 +274,10 @@ def _taken(skip_job=None):
     """已被定时任务占着的发票号（Xero 发票号全机构唯一，所以不分联系人）。"""
     d=_invoicing()
     return {_numkey(j['payload'].get('number')) for j in d['scheduled'] if j['type']=='issue' and j['status'] in('pending','running') and j['id']!=skip_job}
-def _free_next(num):
+def _free_next(num,taken=None):
     """建议的下一个发票号：跳过已被定时任务占用的。"""
     import invoicing
-    taken=_taken()
+    if taken is None:taken=_taken()
     for _ in range(200):
         if not num or _numkey(num) not in taken:break
         num=invoicing.next_number(num)
@@ -290,6 +294,33 @@ def _issue(payload,dry=False,job_id=None):
     finally:
         if not dry:
             with s.LOCK:_INFLIGHT.discard(key)
+
+def _xero_invoice(number):
+    """Xero 里这个销售发票号已有的发票（含作废/删除的：号码仍被占用）；没有返回 None。"""
+    num=str(number or '').strip()
+    if not num or re.search(r'["\\]',num):raise ValueError('发票号格式不对')
+    rows=(s.xero_get('Invoices',{'where':'Type=="ACCREC" AND InvoiceNumber=="'+num+'"','page':1}) or {}).get('Invoices') or []
+    return rows[0] if rows else None
+
+def _same_invoice(existing,inv,contact_name):
+    """Xero 里已有的发票和这次要开的是不是同一张：联系人、合计、每行内容都一致（作废/删除的不算）。"""
+    if str(existing.get('Status')) in ('VOIDED','DELETED'):return False
+    if str((existing.get('Contact') or {}).get('Name') or '').strip().casefold()!=contact_name.strip().casefold():return False
+    if Decimal(str(existing.get('Total') or '0')).quantize(Decimal('0.01'))!=Decimal(str(inv['total'])).quantize(Decimal('0.01')):return False
+    norm=lambda t:' '.join(str(t or '').split()).casefold()
+    theirs=sorted(norm(l.get('Description')) for l in existing.get('LineItems') or [])
+    ours=sorted(norm(l.get('description')) for l in inv['lines'])
+    return theirs==ours
+
+def _new_free_number(skip=()):
+    """Xero 和本地都还没用过、也没被定时任务占着的下一个发票号。"""
+    import invoicing
+    _ORG_NEXT['at']=0
+    num=_free_next(_org_next_number());used={x['number'].lower() for x in _invoicing()['invoices']}|{str(x).lower() for x in skip}
+    for _ in range(50):
+        if num and num.lower() not in used and not _xero_invoice(num):return num
+        num=_free_next(invoicing.next_number(num))
+    raise ValueError('找不到可用的发票号，请手动换号')
 
 def _issue_inner(payload,dry=False):
     """开票：先在 Xero 建草稿；mode=send 再批准并让 Xero 发邮件。联系人没有就按名称保存为新联系人（建草稿成功后才保存）。dry=只校验不上传（定时发送登记时用）。"""
@@ -311,9 +342,25 @@ def _issue_inner(payload,dry=False):
         email=email or contact['email']
         if mode=='send' and not email:raise ValueError('直接发送需要联系人邮箱：请填好邮箱，或选手动发送')
         inv=invoicing.clean_invoice(payload,contact)
-        if not new and any(x['contactId']==contact['id'] and x['number'].lower()==inv['number'].lower() for x in d['invoices']):raise ValueError('这个联系人已经有发票号 '+inv['number']+'，请换一个号')
+        _local_dup(d,inv['number'])
         body=invoicing.xero_draft_body(inv,contact,email);cid=contact['id'];snapshot=dict(contact)
     if dry:return {'dry':True}
+    # 发票号在 Xero 已被占用（用户 2026-12-07）：内容一致 = 已经开过，不重复开；内容不一致 = 自动换下一个可用号，按原定计划继续
+    renumbered=None
+    existing=_xero_invoice(inv['number'])
+    if existing:
+        if _same_invoice(existing,inv,contact['name']):
+            raise ValueError('Xero 里已有内容相同的发票 '+inv['number']+'，没有重复开票，请到 Xero 确认')
+        old_no=inv['number'];new_no=_new_free_number(skip=[old_no])
+        with s.LOCK:_INFLIGHT.add(_numkey(new_no))
+        try:
+            inv['number']=new_no;payload=dict(payload,number=new_no)
+            inv['note']='原发票号 '+old_no+' 在 Xero 已被其他发票占用，自动改为 '+new_no
+            renumbered={'from':old_no,'to':new_no}
+            body=invoicing.xero_draft_body(inv,contact,email)
+        except Exception:
+            with s.LOCK:_INFLIGHT.discard(_numkey(new_no))
+            raise
     res=s.broker_draft(body)  # 永远先建草稿
     inv['xero']='draft';inv['xeroId']=res['invoiceId'];inv['xeroUrl']='https://go.xero.com/AccountsReceivable/Edit.aspx?InvoiceID='+res['invoiceId']
     with s.LOCK:  # 草稿一建好就记下来：后面批准或发邮件失败，这个号也已经用掉了
@@ -338,7 +385,9 @@ def _issue_inner(payload,dry=False):
                     if x['id']==inv['id']:x['xero']=inv['xero']
                 s.save('invoicing.json',d)
     _ORG_NEXT['at']=0
-    return {'invoice':inv,'sent':sent,'approveError':approve_error,'emailError':email_error,'contact':contact,'next':_free_next(invoicing.next_number(inv['number']))}
+    if renumbered:
+        with s.LOCK:_INFLIGHT.discard(_numkey(renumbered['to']))
+    return {'invoice':inv,'sent':sent,'approveError':approve_error,'emailError':email_error,'contact':contact,'renumbered':renumbered,'next':_free_next(invoicing.next_number(inv['number']))}
 
 NZ=ZoneInfo('Pacific/Auckland')
 MAX_SCHEDULED=100
@@ -360,10 +409,10 @@ def _schedule(job,when):
     with s.LOCK:
         d=_invoicing()
         if len(d['scheduled'])>=MAX_SCHEDULED:raise ValueError('定时任务太多了，先取消一些')
-        if job['type']=='existing' and any(j.get('xeroId')==job['xeroId'] and j['status']=='pending' for j in d['scheduled']):raise ValueError('这张发票已经有定时发送了')
+        if job['type']=='existing' and any(j.get('xeroId')==job['xeroId'] and j['status'] in('pending','running') for j in d['scheduled']):raise ValueError('这张发票已经有定时发送了')
         if job['type']=='issue':
-            pl=job['payload'];dup=any(j['type']=='issue' and j['status'] in('pending','running') and j['payload'].get('number','').strip().lower()==str(pl.get('number','')).strip().lower() and (j['payload'].get('contactId') or j['payload'].get('contactName'))==(pl.get('contactId') or pl.get('contactName')) for j in d['scheduled'])
-            if dup:raise ValueError('这个联系人已经有同发票号的定时发送了')
+            pl=job['payload']
+            if _numkey(pl.get('number')) in _taken():raise ValueError('发票号 '+str(pl.get('number')).strip()+' 已被一个定时发送占用，请换一个号')  # 锁内再查一次，防两次登记同时进来
             if pl.get('draftId'):d['drafts']=[x for x in d['drafts'] if x['id']!=str(pl['draftId'])]  # 草稿转成定时任务；取消时会还原
         d['scheduled'].append(job);s.save('invoicing.json',d)
     return {'scheduled':True,'job':job}
@@ -447,7 +496,10 @@ def invoice_draft_delete():
 def invoice_send_existing():
     body=request.get_json() or {}
     if body.get('scheduleAt'):return _schedule({'type':'existing','xeroId':str(body.get('xeroId') or '')},body['scheduleAt'])
-    return _send_existing(str(body.get('xeroId') or ''))
+    xid=str(body.get('xeroId') or '')
+    if any(j['type']=='existing' and j.get('xeroId')==xid and j['status'] in('pending','running') for j in _invoicing()['scheduled']):
+        raise ValueError('这张发票已经设了定时发送，不能再立刻发送：请先在历史页取消定时，或等它到点自己发')
+    return _send_existing(xid)
 
 def _send_existing(xid,dry=False):
     """历史页“发送”：Xero 里已有的草稿 → 批准 → 发邮件；已批准但邮件没发出的 → 只补发邮件。"""
@@ -571,13 +623,14 @@ def home_office_bills_read():
     base=os.environ.get('BILLS_SRC')
     if not base:raise ValueError('NAS 账单文件夹未接入')
     payload=request.get_json() or {};kind=payload.get('kind','');name=payload.get('name','')
+    if kind not in bills.SOURCE_DIRS:raise ValueError('未知的账单类型')
     raw=bills.read_source(base,kind,name)
     return jsonify(bill_result(kind,raw,f'NAS：Bills/{bills.SOURCE_DIRS[kind]}/{name}'))
 
 @app.get('/api/home-office/export')
 def home_office_export():
-    year=int(request.args.get('year','2026'))
-    response=send_file(home_office.export_book(year),mimetype='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',as_attachment=True,download_name=f'Home-office-expense-FY{year}.xlsx')
+    year=int(request.args.get('year') or fy_start_year(nz_today())+1)  # 家庭办公室按财年结束年份编号（2026 = 2025/26）
+    response=send_file(home_office.export_book(year),mimetype='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',as_attachment=True,download_name=f'Home-office-expense-FY{year-1}-{year}.xlsx')
     response.headers['Cache-Control']='no-store'
     return response
 
@@ -586,10 +639,20 @@ def history_income():
     from history_import import read_annual
     return read_annual()
 
+@app.post('/api/annual/fill')
+def annual_fill_api():
+    """复制文本后自动把最近一次完整计算填进 NAS 年度原表的明细格（用户 2026-12-07）；规则见 annual_fill.py。"""
+    import annual_fill
+    ident=str((request.get_json() or {}).get('id') or '')
+    with s.LOCK:
+        last=s.read('last.json',None)
+        if not last or last.get('id')!=ident:raise ValueError('已有较新的计算，请重新计算后再复制')
+        return jsonify(annual_fill.fill(s.DATA,annual_source(),last))
+
 @app.get('/api/export/annual')
 def export_annual():
     from annual_export import annual_book
-    year=int(request.args.get('year','2026'))
+    year=int(request.args.get('year') or fy_start_year(nz_today()))  # GST 年度按财年开始年份编号（2026 = 2026/27）
     with s.LOCK:output=annual_book(s.DATA,year)
     response=send_file(output,mimetype='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',as_attachment=True,download_name=f'GST-return-FY{year}-{year+1}.xlsx')
     response.headers['Cache-Control']='no-store'
@@ -619,9 +682,6 @@ def autosave_exports():
 @app.post('/api/export/autosave')
 def export_autosave():return autosave_exports()
 
-@app.get('/api/milk')
-def preview():return s.workbook_preview()
-
 @app.get('/api/internal/tn-purchases')
 def internal_tn_purchases():
     """麦子后台专用只读接口：某日期区间内付给上家 TN、科目 211 的银行交易明细。
@@ -639,123 +699,27 @@ def internal_tn_purchases():
         last=datetime.strptime(request.args.get('to',''),'%Y-%m-%d').date()
     except ValueError:
         raise ValueError('请提供 from/to 日期，格式 YYYY-MM-DD')
-    with s.LOCK:
-        return jsonify(s.tn_purchases(first,last))
-
-@app.post('/api/internal/ev-reading')
-def internal_ev_reading():
-    """Home Assistant 专用：上报某月 EV 插座的白天/夜间电量（kWh）。只写 ev-readings.json，不返回任何数据。
-
-    鉴权：请求头 X-Internal-Token 必须等于数据卷里的 ev-push-key（0600）。
-    """
-    import ev
-    key_path=s.DATA/'ev-push-key'
-    expected=key_path.read_text().strip() if key_path.exists() else ''
-    if not expected or not secrets.compare_digest(request.headers.get('X-Internal-Token',''),expected):
-        return jsonify(error='未授权'),401
-    return jsonify(ev.record(request.get_json(silent=True)))
-
-@app.get('/api/home-office/ev')
-def home_office_ev():
-    import ev
-    return ev.view()
-
-@app.post('/api/home-office/ev/rates')
-def home_office_ev_rates():
-    import ev
-    return ev.save_rates(request.get_json())
-
-@app.post('/api/milk/upload')
-def upload():
-    from openpyxl import load_workbook
-    from zipfile import ZipFile
-    with s.LOCK:
-        file=request.files.get('file')
-        if not file or not file.filename.lower().endswith('.xlsx'):raise ValueError('请选择 .xlsx 文件')
-        updated=request.form.get('modifiedAt')
-        try:datetime.fromisoformat(updated.replace('Z','+00:00'))
-        except (ValueError,AttributeError):raise ValueError('文件更新时间缺失，请重新上传')
-        p=s.DATA/'milk-upload.xlsx';file.save(p)
-        try:
-            with ZipFile(p) as z:
-                if sum(i.file_size for i in z.infolist())>40*1024*1024:raise ValueError('Excel 解压后超过 40MB')
-            wb=load_workbook(p,read_only=True)
-            if len(wb.sheetnames)!=1 or wb.active.max_row>20000:raise ValueError('仅接受一个工作表且不超过 20000 行')
-            wb.close()
-        except Exception:
-            p.unlink(missing_ok=True);raise ValueError('无法读取 Excel；请上传有效的单工作表 .xlsx 文件')
-        digest=hashlib.sha256(p.read_bytes()).hexdigest()
-        previous=s.DATA/'milk.xlsx'
-        if previous.exists():
-            archive=s.DATA/'milk-archive';archive.mkdir(exist_ok=True);(archive/(hashlib.sha256(previous.read_bytes()).hexdigest()+'.xlsx')).write_bytes(previous.read_bytes())
-        p.replace(previous);previous.chmod(0o600)
-        # New contents must be mapped anew: row shifts must not silently change months.
-        s.save('milk-mappings.json',{})
-        s.save('milk-file.json',{'name':Path(file.filename).name,'sourceUpdatedAt':updated,'uploadedAt':datetime.now(timezone.utc).isoformat(),'sha256':digest})
-    return {'ok':True}
-
-@app.post('/api/milk/map')
-def mapping():
-    p=request.get_json();month=p['month'];months(month,1);cells=p['cells']
-    if not isinstance(cells,list) or len(cells)>500 or any(not isinstance(c,str) or not re.fullmatch(r'A[1-9][0-9]{0,4}',c) for c in cells):raise ValueError('请输入 A 列单元格，如 A32,A33,A34')
-    with s.LOCK:
-        maps=s.read('milk-mappings.json',{});old=dict(maps);maps[month]={'cells':cells,'confirmedAt':datetime.now(timezone.utc).isoformat()};s.save('milk-mappings.json',maps)
-        try:value=s.milk(month)
-        except Exception:s.save('milk-mappings.json',old);raise
-    return {'ok':True,'value':value}
-
-@app.post('/api/xero/config')
-def config():
-    if s.shared_xero():raise ValueError('当前使用共用工资 App，无需填写独立 Client ID 或 Secret')
-    p=request.get_json();client=p['clientId'].strip();secret=p['clientSecret'].strip()
-    if not client or not secret:raise ValueError('请填写独立 Xero App 的 Client ID 和 Secret')
-    with s.LOCK:
-        if s.read('xero-token.json',{}):raise ValueError('已授权，修改配置前请使用独立数据目录，避免覆盖有效连接')
-        s.save('xero-config.json',{'clientId':client,'clientSecret':secret,'redirectUri':os.environ.get('APP_ORIGIN','http://localhost:8092')+'/xero/callback'})
-    return {'ok':True,'redirectUri':s.xero_config()['redirectUri']}
+    return jsonify(s.tn_purchases(first,last))  # 只读 Xero，不需要占全局锁
 
 @app.get('/xero/connect')
 def connect():
-    if s.shared_xero():
-        session['brokerSessionHash']=secrets.token_hex(32)
-        data=s.broker_call('/authorize',{'sessionHash':session['brokerSessionHash']})
-        session['oauthState']=data['state'];session['oauthAt']=time.time()
-        return redirect(data['url'])
-    c=s.xero_config();session['oauthState']=secrets.token_urlsafe(32);session['oauthAt']=time.time()
-    return redirect('https://login.xero.com/identity/connect/authorize?'+urlencode({'response_type':'code','client_id':c['clientId'],'redirect_uri':c['redirectUri'],'scope':s.SCOPES,'state':session['oauthState']}))
+    """授权一律经共用 broker（工资 App）；GST 自己不持有 Xero token。"""
+    session['brokerSessionHash']=secrets.token_hex(32)
+    data=s.broker_call('/authorize',{'sessionHash':session['brokerSessionHash']})
+    session['oauthState']=data['state'];session['oauthAt']=time.time()
+    return redirect(data['url'])
 
 @app.get('/xero/callback')
 def callback():
     expected=session.pop('oauthState',None);started=session.pop('oauthAt',0)
     if not expected or not secrets.compare_digest(request.args.get('state',''),expected) or time.time()-started>600:raise ValueError('Xero 授权页面过期，请重新连接')
     if request.args.get('error') or not request.args.get('code'):raise ValueError('Xero 授权未完成')
-    if s.shared_xero():
-        binding=session.pop('brokerSessionHash',None)
-        if not binding:raise ValueError('共用授权会话已过期')
-        data=s.broker_call('/callback',{'sessionHash':binding,'state':expected,'code':request.args['code']})
-        with s.LOCK:
-            s.save('xero-tenant.json',{'tenantId':data['tenantId'],'tenantName':data['tenantName']})
-        return redirect('/?xero=connected')
+    binding=session.pop('brokerSessionHash',None)
+    if not binding:raise ValueError('共用授权会话已过期')
+    data=s.broker_call('/callback',{'sessionHash':binding,'state':expected,'code':request.args['code']})
     with s.LOCK:
-        token=s.token_request({'grant_type':'authorization_code','code':request.args['code'],'redirect_uri':s.xero_config()['redirectUri']})
-        granted=set(token.get('scope','').split())
-        if not set(s.SCOPES.split())<=granted:
-            (s.DATA/'xero-token.json').unlink(missing_ok=True)
-            raise ValueError('Xero 未授予完整只读权限；请检查独立 App 允许的权限范围')
-        companies=s.xero_get('',connections=True)
-        s.save('xero-companies.json',[{'tenantId':c['tenantId'],'tenantName':c['tenantName']} for c in companies if c.get('tenantType')=='ORGANISATION'])
+        s.save('xero-tenant.json',{'tenantId':data['tenantId'],'tenantName':data['tenantName']})
     return redirect('/?xero=connected')
-
-@app.get('/api/xero/companies')
-def companies():return jsonify(s.read('xero-companies.json',[]))
-
-@app.post('/api/xero/company')
-def company():
-    if s.shared_xero():raise ValueError('共用服务固定读取工资助手已确认的公司')
-    tid=request.get_json()['tenantId'];matches=[c for c in s.read('xero-companies.json',[]) if c['tenantId']==tid]
-    if len(matches)!=1:raise ValueError('请选择已授权的唯一公司')
-    with s.LOCK:s.save('xero-tenant.json',matches[0]);s.save('xero-freight-types.json',[])
-    return {'ok':True}
 
 @app.post('/api/xero/freight-types')
 def freight_types():

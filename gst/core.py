@@ -15,9 +15,14 @@ def number(value):
 
 def money(value): return str(number(value).quantize(D('.01'), rounding=ROUND_HALF_UP))
 
+FIRST_YEAR=2026  # 本工具从 2026 年起使用
+
 def months(start, count):
-    if not re.fullmatch(r'2026-(0[1-9]|1[0-2])|2027-0[1-3]', start): raise ValueError('当前支持2026自然月及2027年1–3月')
-    year, month = map(int,start.split('-'))
+    """申报期月份列表。年份不写死：从 2026 年起到新西兰当前年份的次年。"""
+    m=re.fullmatch(r'(\d{4})-(0[1-9]|1[0-2])', str(start))
+    last=datetime.now(ZoneInfo('Pacific/Auckland')).year+1
+    if not m or not FIRST_YEAR<=int(m[1])<=last: raise ValueError(f'月份须在 {FIRST_YEAR}-01 至 {last}-12 之间')
+    year, month = int(m[1]), int(m[2])
     if count not in (1,2): raise ValueError('请选择自然月或双月周期')
     if count == 2 and month not in (2,4,6,8,10,12): raise ValueError('双月周期须从 2、4、6、8、10、12 月开始')
     return [f'{year+(month+i-1)//12:04d}-{(month+i-1)%12+1:02d}' for i in range(count)]
@@ -40,22 +45,39 @@ def billable(weight, basis='actual'):
         return w
     return max(D(1),(w*10).to_integral_value(rounding=ROUND_CEILING)/10)
 
-def shop_billed_deduction(row,weight,floor_w,fee):
+def shop_billed_deduction(row,weight,floor_w,fee,mine=D(7),diff=D(2)):
     """钱芳订单运费与“商品重量×费率”对不上时的第二道核对。返回 (扣减金额, 说明, 店里计费重量)；金额为 None 时说明是待核对原因。
 
     店里的计费重量可以高于商品重量，原因只有两种，都以店里的记录为准、不自己猜：
     - 后台手工改过订单重量（weightOverrideKg）：计费重量 = 改后重量按 0.1kg 进位、最低 1kg；
     - 装箱最低计费：每个箱子至少计 1kg，所以计费重量最多 = 商品件数。
     代买商品按自己的单价另收，单价 0 表示这件不收运费；起步差额算在网站商品上。
-    扣减只算真正按 $7/kg 收了运费的重量：每 kg 扣 $2.50。
+    扣减按实际收费记录（用户 2026-12-01）：只算真正按钱芳价 mine（现为 $7/kg）收了运费的重量，每 kg 扣
+    diff = 上家价 − 钱芳价（两个价在麦子后台钱芳客户页填；下面说的 $7 即 mine）；
+    按 $11 收的部分不扣。同一单里网站商品与代买可以是不同单价，分开算。运费是国际运费，不含 GST。
     """
-    mismatch='运费为混合费率或与订单重量不一致，需手动核对'
     specials=[(number(i['unitWeightKg'])*i['quantity'],number(i['customerShippingRate'])) for i in row['special']]
     sp_weight=sum((w for w,_ in specials),D(0))
     sp_fee=sum((number(money(w*r)) for w,r in specials),D(0))
     stored=row.get('standardShippingFee')
     std=number(stored) if stored not in (None,'') else fee-sp_fee
-    if std<=0 or std+sp_fee!=fee:return None,mismatch,None
+    def mismatch(low=None,high=None):
+        """待核对提示：写明重量、运费和具体对不上的地方。"""
+        kg=lambda w:format(D(w).normalize(),'f')+'kg'
+        parts=['商品 '+kg(weight)+'（应计费 '+(kg(low) if low==high else kg(low)+'～'+kg(high))+'）' if low is not None else '商品 '+kg(weight),'订单运费 '+money(fee)]
+        rates=sorted({number(i['customerShippingRate']) for i in row['special']})
+        if any(r==0 for r in rates):parts.append('代买运费单价为 0')
+        if fee<=0:parts.append('没有收运费')
+        elif std<=0:parts.append('网站商品部分运费为 0')
+        elif std+sp_fee!=fee:parts.append('网站部分 '+money(std)+' + 代买部分 '+money(sp_fee)+' 不等于订单运费')
+        else:
+            if len([r for r in rates if r!=0])>1 or any(r not in (0,mine,11) for r in rates):
+                parts.append('代买单价 '+'、'.join(money(r) for r in rates))
+            fits=['按 $'+str(r)+' 为 '+kg((std/r+sp_weight).quantize(D('0.001'))) for r in (mine,11)]
+            parts.append('运费反算计费重量：'+'，'.join(fits)+('；代买单价 '+'、'.join(money(r) for r in rates if r!=0) if any(r!=0 for r in rates) else ''))
+        return '运费对不上：'+'，'.join(parts)
+    only_special=not row['normal'] and std==0 and sp_weight>0 and fee>0 and all(r in (mine,11) for _,r in specials)
+    if not only_special and (std<=0 or std+sp_fee!=fee):return None,mismatch(floor_w,floor_w),None
     override=row.get('weightOverrideKg')
     if override not in (None,''):
         if number(override)<=0:return None,'后台填写的订单重量无效，需手动核对',None
@@ -63,18 +85,41 @@ def shop_billed_deduction(row,weight,floor_w,fee):
     else:
         pieces=sum(i['quantity'] for i in row['normal'])+sum(i['quantity'] for i in row['special'])
         low=floor_w;high=max(floor_w,D(pieces));why='装箱最低计费'
-    for rate in (7,11):
+    def plain(v):return D(format(v.normalize(),'f'))
+    def result(at7,billed):
+        if at7==0:return D(0),'原价 $11/kg，不扣减（'+why+'，计费 '+str(billed)+'kg）',billed
+        shown=plain(at7.quantize(D('0.001')))
+        return number(money(at7*diff)),'$'+str(plain(mine))+'/kg，'+why+'：店里计费 '+str(billed)+'kg，其中按 $'+str(plain(mine))+' 收费 '+str(shown)+'kg × '+money(diff),billed
+    if only_special:
+        # 整单只有代买：起步差额按各行重量加权的单价收（商城 composeShippingFees），$7 部分按重量占比算
+        raw=sum((w*r for w,r in specials),D(0))
+        billed=plain((fee*sp_weight/raw).quantize(D('0.1')))
+        if low<=billed<=high and abs(billed*raw/sp_weight-fee)<=D('0.01'):
+            return result(billed*sum((w for w,r in specials if r==mine),D(0))/sp_weight,billed)
+        return None,mismatch(low,high),None
+    for rate in (mine,11):                            # 网站商品的费率
         kg=std/rate                                   # 网站商品按这个费率收了多少 kg
-        if kg*10!=(kg*10).to_integral_value():continue
-        billed=D(format((kg+sp_weight).normalize(),'f'));kg=D(format(kg.normalize(),'f'))
-        if not low<=billed<=high:continue
-        if any(r not in (0,rate) for _,r in specials):continue
-        if rate==11:return D(0),'原价 $11/kg，不扣减（'+why+'，计费 '+str(billed)+'kg）',billed
-        at7=D(format((kg+sum((w for w,r in specials if r==7),D(0))).normalize(),'f'))
-        return number(money(at7*D('2.50'))),'$7/kg，'+why+'：店里计费 '+str(billed)+'kg，其中按 $7 收费 '+str(at7)+'kg',billed
-    return None,mismatch,None
+        if kg*1000!=(kg*1000).to_integral_value():continue
+        billed=plain(kg+sp_weight);kg=plain(kg)
+        if billed*10!=(billed*10).to_integral_value() or not low<=billed<=high:continue
+        if any(r not in (0,mine,11) for _,r in specials):continue
+        at7=(kg if rate==mine else D(0))+sum((w for w,r in specials if r==mine),D(0))
+        return result(plain(at7),billed)
+    return None,mismatch(low,high),None
 
-def order_figures(rows):
+# 麦子后台钱芳客户页没填过时的默认值：钱芳 7、上家 9（用户 2026-12-01：历史也一律按差价 2）
+DEFAULT_QIANFANG_RATES=[{'from':'1970-01-01T00:00:00.000Z','customerRate':7,'agentRate':9}]
+
+def qianfang_rate_at(rates,created_at):
+    """按订单下单时间（UTC）取价，返回 (钱芳价, 差价)。"""
+    rates=sorted(rates or DEFAULT_QIANFANG_RATES,key=lambda r:r['from'])
+    chosen=rates[0]
+    for r in rates:
+        if r['from'][:19]<=str(created_at or '9999')[:19]:chosen=r
+    mine=number(str(chosen['customerRate']))
+    return mine,number(str(chosen['agentRate']))-mine
+
+def order_figures(rows,rates=None):
     goods=D(0); deduction=D(0); details=[]; goods_errors=[]; deduction_errors=[]
     for row in rows:
         detail=dict(row)
@@ -89,16 +134,16 @@ def order_figures(rows):
         charged=billable(weight) if weight>0 else D(0)
         detail.update(actualWeight=str(weight),billableWeight=str(charged),deduction='0.00',rateDecision='非钱芳')
         if row['name']=='钱芳':
-            fee=number(row['shippingFee'])
+            fee=number(row['shippingFee']);mine,diff=qianfang_rate_at(rates,row.get('createdAt'));shown_rate=format(mine.normalize(),'f')
             if weight<=0:
                 deduction_errors.append(row['orderNo']+' 重量缺失');detail['rateDecision']='待核对';detail['deduction']=None
-            elif fee==number(money(charged*7)) and all(number(i['customerShippingRate'])==7 for i in row['special']):
+            elif fee==number(money(charged*mine)) and all(number(i['customerShippingRate'])==mine for i in row['special']):
                 # Order weight is authoritative. Multiple waybills do not multiply the weight/minimum.
-                amount=number(money(charged*D('2.50')));deduction+=amount;detail['deduction']=money(amount);detail['rateDecision']='$7/kg，按本订单重量计一次'
+                amount=number(money(charged*diff));deduction+=amount;detail['deduction']=money(amount);detail['rateDecision']='$'+shown_rate+'/kg，按本订单重量计一次 × '+money(diff)
             elif fee==number(money(charged*11)) and all(number(i['customerShippingRate'])==11 for i in row['special']):detail['rateDecision']='原价 $11/kg，不扣减'
             else:
                 # 商品重量对不上运费时，再按店里的实际计费方式（后台改重量 / 装箱最低计费 / 代买不收运费）核一遍。
-                amount,note,billed=shop_billed_deduction(row,weight,charged,fee)
+                amount,note,billed=shop_billed_deduction(row,weight,charged,fee,mine,diff)
                 if amount is None:
                     deduction_errors.append(row['orderNo']+' '+note);detail['rateDecision']='待核对';detail['deduction']=None
                 else:
@@ -122,11 +167,9 @@ def report_cost(report):
     if len(matches)!=1: raise ValueError('未找到唯一 Purchase - Milk Powder 科目，不能视为零')
     return money(matches[0])
 
-def effective(auto, overrides):
-    out={}
-    for k in KEYS:
-        manual=overrides.get(k)
-        out[k]={'auto':auto.get(k),'manual':manual,'value':manual if manual is not None else auto.get(k),'source':'手动' if manual is not None else '自动'}
+def effective(auto):
+    """各项取自动值并算合计；任一项缺数（None）时相关合计为 None（待补充），不当作 0。手动值功能已于 2026-11-10 取消。"""
+    out={k:{'auto':auto.get(k),'value':auto.get(k)} for k in KEYS}
     def total(keys,signs):
         if any(out[k]['value'] is None for k in keys):return None
         return money(sum((number(out[k]['value'])*s for k,s in zip(keys,signs)),D(0)))

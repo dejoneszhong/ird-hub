@@ -5,9 +5,9 @@ const cash=v=>v==null?'待补充':'$'+v;
 function notice(t){$('notice').textContent=t}
 async function api(path,body,form){const opts=body!==undefined?{method:'POST',headers:{'X-CSRF-Token':CSRF,...(!form?{'Content-Type':'application/json'}:{})},body:form?body:JSON.stringify(body)}:{};let r=await fetch(path,opts),v=await r.json();if(!r.ok)throw Error(v.error||'请求失败');return v}
 async function action(fn){try{notice('');await fn()}catch(e){notice(e.message)}}
-for(let m=1;m<=12;m++){let v=`2026-${String(m).padStart(2,'0')}`;$('start').add(new Option(v,v))}for(let m=1;m<=3;m++){let v=`2027-${String(m).padStart(2,'0')}`;$('start').add(new Option(v,v))}$('start').value='2026-09';
+// 期间选项由 setPeriod() 按当前申报期动态加入，不写死年份。
 function selection(){let first=$('start').value,n=Number($('count').value),[y,m]=first.split('-').map(Number);if(n===2&&m%2!==0)throw Error('双月周期从 2、4、6、8、10、12 月开始');return Array.from({length:n},(_,i)=>`${y+Math.floor((m+i-1)/12)}-${String((m+i-1)%12+1).padStart(2,'0')}`)}
-function sheets(result){let selected=selection();$('worksheets').innerHTML=selected.map(month=>{let row=result?.months.find(m=>m.month===month);return `<article class="worksheet" data-month="${month}"><h3>${month}</h3><div class="scroll"><table><thead><tr><th>基础数据</th><th class="money">金额</th><th>来源</th></tr></thead><tbody>${keys.map((k,i)=>{let v=row?.values[k];return `<tr><td class="row-name">${labels[i]}</td><td class="money active">${cash(v?.value)}</td><td>${v?.value!=null?esc(v.source):'待补充'}</td></tr>`}).join('')}</tbody></table></div>${row?`<div class="totals"><span>奶粉总收入<strong>${cash(row.totals.milk)}</strong></span><span>保健品相关收入<strong>${cash(row.totals.health)}</strong></span></div>${row.errors.length?`<div class="errors">${row.errors.map(esc).join('<br>')}</div>`:''}<details><summary>订单与付款依据</summary><p>每个订单分别使用订单计费重量乘 $2.50，再汇总。拆成多张运单也只计算一次。</p><div class="scroll"><table><thead><tr><th>订单号 / 客户 / 运单</th><th>商品货值</th><th>实际 / 计费 kg</th><th>运费判断</th><th>扣减</th></tr></thead><tbody>${(row.details.shop?.orders||[]).map(o=>`<tr><td>${esc(o.orderNo)} · ${esc(o.name)} · ${(o.shipments||[]).map(w=>esc(w.trackingNo||'未记录')).join(' / ')}</td><td>${cash(o.subtotal)}</td><td>${esc(o.actualWeight??'—')} / ${esc(o.billableWeight??'—')}</td><td>${esc(o.excluded||o.rateDecision)}</td><td>${cash(o.deduction)}</td></tr>`).join('')}</tbody></table></div>${row.details.freight?`<p>E2 付款明细：仅所选类型且科目 code 220 纳入；code 210 商品采购排除。</p><div class="scroll"><table><thead><tr><th>付款日期</th><th>类型</th><th>付款金额</th><th>科目</th><th>单据</th></tr></thead><tbody>${row.details.freight.candidates.map(p=>`<tr><td>${esc(p.date)}</td><td>${esc(p.type)}</td><td>${cash(p.amount)}</td><td>${esc((p.accountCodes||[]).join(" / "))}</td><td>${esc(p.document)}</td></tr>`).join('')}</tbody></table></div>`:''}</details>`:''}</article>`}).join('');
+function sheets(result){let selected=selection();$('worksheets').innerHTML=selected.map(month=>{let row=result?.months.find(m=>m.month===month);return `<article class="worksheet" data-month="${month}"><h3>${month}</h3><div class="scroll"><table><thead><tr><th>基础数据</th><th class="money">金额</th><th>来源</th></tr></thead><tbody>${keys.map((k,i)=>{let v=row?.values[k];return `<tr><td class="row-name">${labels[i]}</td><td class="money active">${cash(v?.value)}</td><td>${v?.value!=null?'自动':'待补充'}</td></tr>`}).join('')}</tbody></table></div>${row?`<div class="totals"><span>奶粉总收入<strong>${cash(row.totals.milk)}</strong></span><span>保健品相关收入<strong>${cash(row.totals.health)}</strong></span></div>${row.errors.length?`<div class="errors">${row.errors.map(esc).join('<br>')}</div>`:''}<details><summary>订单与付款依据</summary><p>每个订单分别使用订单计费重量乘 $2.50，再汇总。拆成多张运单也只计算一次。</p><div class="scroll"><table><thead><tr><th>订单号 / 客户 / 运单</th><th>商品货值</th><th>实际 / 计费 kg</th><th>运费判断</th><th>扣减</th></tr></thead><tbody>${(row.details.shop?.orders||[]).map(o=>`<tr><td>${esc(o.orderNo)} · ${esc(o.name)} · ${(o.shipments||[]).map(w=>esc(w.trackingNo||'未记录')).join(' / ')}</td><td>${cash(o.subtotal)}</td><td>${esc(o.actualWeight??'—')} / ${esc(o.billableWeight??'—')}</td><td>${esc(o.excluded||o.rateDecision)}</td><td>${cash(o.deduction)}</td></tr>`).join('')}</tbody></table></div>${row.details.freight?`<p>E2 付款明细：仅所选类型且科目 code 220 纳入；code 210 商品采购排除。</p><div class="scroll"><table><thead><tr><th>付款日期</th><th>类型</th><th>付款金额</th><th>科目</th><th>单据</th></tr></thead><tbody>${row.details.freight.candidates.map(p=>`<tr><td>${esc(p.date)}</td><td>${esc(p.type)}</td><td>${cash(p.amount)}</td><td>${esc((p.accountCodes||[]).join(" / "))}</td><td>${esc(p.document)}</td></tr>`).join('')}</tbody></table></div>`:''}</details>`:''}</article>`}).join('');
 }
 function dirty(text){$('status').textContent=text}
 function accountantTable(result){const names=['January','February','March','April','May','June','July','August','September','October','November','December'];return result.accountantTable||[['月份','Sales-Milk Powder','Sales-Overseas'],...result.months.map(m=>{let [y,mo]=m.month.split('-');return [names[Number(mo)-1]+'-'+y.slice(-2),m.totals.milk??'待补充',m.totals.health??'待补充']})]}
@@ -17,11 +17,40 @@ async function runCalc(){selection();$('status').textContent='正在重新读取
 function accountantText(result){return ['本轮GST return',...accountantTable(result).slice(1).flatMap(row=>['',row[0],'Sales-Milk Powder: '+(row[1]==='待补充'?row[1]:'NZD '+row[1]),'Sales-Overseas: '+(row[2]==='待补充'?row[2]:'NZD '+row[2])]),...(result.complete?[]:['','数据未完整，待补充项须核对后再提交。'])].join('\n')}
 function selectText(target){target.focus();target.select();target.setSelectionRange(0,target.value.length);notice('文本已选中，请按 ⌘C（Windows 用 Ctrl+C）复制。')}
 $('copyTable').onclick=()=>{if(last)selectText($('tableText'))};
-function copyNow(){let target=$('tableText');target.value=accountantText(last);target.focus();target.select();target.setSelectionRange(0,target.value.length);let copied=false;try{copied=document.execCommand('copy')}catch{}return copied}
-// 复制文本：只复制最近一次计算的结果；没算过就提示先计算
+function copyFallback(target){target.focus();target.select();target.setSelectionRange(0,target.value.length);let ok=false;try{ok=document.execCommand('copy')}catch{}return ok}
+// 先用系统剪贴板接口；不行再用旧办法；都不行就把文字显示出来让人手动复制
+async function copyText(text){
+  try{await navigator.clipboard.writeText(text);return true}catch{}
+  const target=$('tableText');target.value=text;return copyFallback(target);
+}
+// 进度弹窗：列出这次实际做的步骤，转圈/打勾/标红；不能中途关闭，做完点“完成”
+function flow(labels){
+  const box=document.createElement('div');box.className='flow-dialog';box.setAttribute('role','dialog');box.setAttribute('aria-modal','true');
+  box.innerHTML='<div class="flow-box"><ul class="flow-steps"></ul><div class="flow-msg"></div><button type="button" class="flow-done" hidden>完成</button></div>';
+  document.body.appendChild(box);const ul=box.querySelector('ul'),msg=box.querySelector('.flow-msg');
+  const items=labels.map(t=>{const li=document.createElement('li');li.innerHTML='<span class="flow-mark"></span>'+esc(t);li.dataset.state='wait';ul.appendChild(li);return li});
+  const mark=(i,state)=>{items[i].dataset.state=state;items[i].querySelector('.flow-mark').textContent={busy:'',done:'✓',fail:'✕',wait:'·'}[state]};
+  mark(0,'busy');items.slice(1).forEach((_,k)=>mark(k+1,'wait'));
+  return {mark,say(lines,bad){msg.innerHTML=lines.map(l=>`<p${bad?' class="flow-bad"':''}>${esc(l)}</p>`).join('')+msg.innerHTML},
+    end(){const b=box.querySelector('.flow-done');b.hidden=false;b.onclick=()=>box.remove();b.focus()}};
+}
+// 复制文本：先复制最近一次计算的结果，再把它填进 NAS 年度原表（只填原表里还是空的明细格）
 $('copy').onclick=()=>action(async()=>{
   if(!last){notice('还没有计算结果，请先点页面右下角橙色的“计算”。');return}
-  notice(copyNow()?'会计文本已复制，可直接粘贴给会计。':'浏览器没有允许复制，请再点一次，或换用 Chrome。');
+  const target=$('tableText');target.value=accountantText(last);
+  const f=flow(['复制文本','填入年度表']);
+  if(await copyText(target.value)){target.classList.add('sr-only');f.mark(0,'done')}
+  else{f.mark(0,'fail');f.say(['浏览器没有允许复制，文字已显示出来，请手动复制。'],true);target.classList.remove('sr-only');target.removeAttribute('tabindex');target.rows=target.value.split('\n').length;selectText(target)}
+  f.mark(1,'busy');
+  try{
+    const r=await api('/api/annual/fill',{id:last.id});f.mark(1,'done');
+    const lines=[];
+    if(r.filled.length)lines.push('已填入：'+r.filled.join('、'));
+    if(r.same.length)lines.push('已有且一致：'+r.same.join('、'));
+    f.say(lines.length?lines:['没有需要填的月份']);
+    if(r.skipped.length)f.say(r.skipped.map(x=>x.month+' 没有填：'+x.reason),true);
+  }catch(e){f.mark(1,'fail');f.say(['没有填入年度表：'+e.message],true)}
+  f.end();
 });
 // 计算：重新读取各来源并算出本期（每次点击都重新读取，不用旧值）
 $('calc').onclick=()=>action(async()=>{
@@ -29,10 +58,8 @@ $('calc').onclick=()=>action(async()=>{
   try{await runCalc();notice('已重新读取并计算；要发给会计的文字，请点上面的“复制文本”。')}
   finally{busy=false;$('calc').disabled=false;$('copy').disabled=false}
 });
-$('xeroForm').onsubmit=e=>{e.preventDefault();action(async()=>{await api('/api/xero/config',{clientId:$('clientId').value,clientSecret:$('clientSecret').value});$('clientSecret').value='';notice('配置已保存，可前往 Xero 完成授权');await loadState()})};
-$('chooseCompany').onclick=()=>action(async()=>{await api('/api/xero/company',{tenantId:$('company').value});dirty('公司已确认，请重新计算');await loadState()});
 $('saveTypes').onclick=()=>action(async()=>{let types=[...document.querySelectorAll('#types input:checked')].map(i=>i.value);await api('/api/xero/freight-types',{types});dirty('交易类型已确认，请重新计算');await loadState()});
-async function loadState(){state=await api('/api/state');if(state.xero.shared){$('xeroForm').hidden=true;$('chooseCompany').parentElement.hidden=true;document.querySelector('#xeroDetails a.button').textContent=state.xero.invoiceWrite?'重新授权':'授权开票权限';$('xeroDetails').querySelectorAll('p')[1].textContent='使用已连接的 PN64 Payroll Helper Demo App。先在原 App Configuration 中追加回调地址 https://docker.tail24acbd.ts.net:8448/xero/callback，再点击授权。保留工资权限和 Accounting 只读权限，另外增加“创建发票”权限（开票只创建草稿）；无需填写新的 Client ID 或 Secret。';}$('xeroStatus').textContent=state.xero.authorized?`已授权 · ${state.xero.tenant||'请选择公司'}${state.xero.shared?(state.xero.invoiceWrite?' · 开票权限已授权':' · 开票权限未授权'):''}`:state.xero.shared?(state.xero.error||'共用入口已接入，等待增加 Accounting 只读授权'):state.xero.configured?'已配置，等待你在 Xero 授权':'尚未配置独立授权';let companies=await api('/api/xero/companies');$('company').innerHTML=companies.map(c=>`<option value="${esc(c.tenantId)}">${esc(c.tenantName)}</option>`).join('');document.querySelectorAll('#types input').forEach(i=>i.checked=state.xero.types.includes(i.value))}
+async function loadState(){state=await api('/api/state');document.querySelector('#xeroDetails a.button').textContent=state.xero.invoiceWrite?'重新授权':'授权开票权限';$('xeroStatus').textContent=state.xero.authorized?`已授权 · ${state.xero.tenant||'工资公司'}${state.xero.invoiceWrite?' · 开票权限已授权':' · 开票权限未授权'}`:(state.xero.error||'等待授权 Accounting 只读权限');document.querySelectorAll('#types input').forEach(i=>i.checked=state.xero.types.includes(i.value))}
 function setPeriod(start){if(![...$('start').options].some(o=>o.value===start))$('start').add(new Option(start,start));$('start').value=start;$('count').value='2';const[y,m]=start.split('-').map(Number),e=m===12?`${y+1}-01`:`${y}-${String(m+1).padStart(2,'0')}`;$('gstPeriod').textContent=start.replace('-','/')+' – '+e.replace('-','/')}
 function currentPeriod(){const p=Object.fromEntries(new Intl.DateTimeFormat('en-CA',{timeZone:'Pacific/Auckland',year:'numeric',month:'2-digit',day:'2-digit'}).formatToParts(new Date()).map(x=>[x.type,x.value]));const d=new Date(Date.UTC(+p.year,+p.month-1,+p.day));d.setUTCDate(d.getUTCDate()-28);let y=d.getUTCFullYear(),m=d.getUTCMonth()+1;if(m%2===1){m-=1;if(m<1){m=12;y-=1}}return `${y}-${String(m).padStart(2,'0')}`}
 action(async()=>{await loadState();const start=currentPeriod();setPeriod(start);if(state.last&&state.last.months.length===2&&state.last.months[0].month===start){show(state.last);dirty('显示上次计算记录；请重新计算以使用当前数据')}else sheets(null)});

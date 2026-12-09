@@ -5,7 +5,7 @@ from pathlib import Path
 from core import money, number
 import sources as s
 
-FIELDS=['electric','ev','gas','insurance','mortgage','rates']
+FIELDS=['electric','gas','insurance','mortgage','rates']
 FILE='home-office.json'
 SEED=Path(__file__).with_name('home_office_seed.json')
 
@@ -56,7 +56,7 @@ def save_year(year,rows):
         data=load();data[str(year)]=rows;s.save(FILE,data)
     return view()
 
-LABELS=['电费','EV charge','煤气','保险','房屋贷款','地税']
+LABELS=['电费','煤气','保险','房屋贷款','地税']
 
 def export_book(year):
     """导出所选财年为Excel；金额为数字，空白保持空白，合计用公式。"""
@@ -68,13 +68,13 @@ def export_book(year):
     ws.append([f'家庭办公室费用 · {year}财年（{year-1}年4月至{year}年3月）· NZD'])
     ws.append(['月份']+LABELS+['合计'])
     for i,r in enumerate(rows,start=3):
-        ws.append([r['month']]+[None if r[f] is None else float(r[f]) for f in FIELDS]+[f'=SUM(B{i}:G{i})'])
-    ws.append(['全年合计']+[f'=SUM({c}3:{c}14)' for c in 'BCDEFGH'])
+        ws.append([r['month']]+[None if r[f] is None else float(r[f]) for f in FIELDS]+[f'=SUM(B{i}:F{i})'])
+    ws.append(['全年合计']+[f'=SUM({c}3:{c}14)' for c in 'BCDEFG'])
     ws['A1'].font=Font(bold=True,size=13)
     for c in ws[2]+ws[15]:c.font=Font(bold=True)
-    for row in ws.iter_rows(min_row=3,max_row=15,min_col=2,max_col=8):
+    for row in ws.iter_rows(min_row=3,max_row=15,min_col=2,max_col=7):
         for c in row:c.number_format='#,##0.00'
     ws.column_dimensions['A'].width=12
-    for c in 'BCDEFGH':ws.column_dimensions[c].width=14
+    for c in 'BCDEFG':ws.column_dimensions[c].width=14
     ws.freeze_panes='B3'
     out=BytesIO();wb.save(out);out.seek(0);return out

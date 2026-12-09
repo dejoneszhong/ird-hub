@@ -25,20 +25,19 @@ class CostAccountTests(unittest.TestCase):
         invoicing.clean_invoice(self.inv('999'),c)
 
 class MoneyTests(unittest.TestCase):
-    def test_zero_overrides(self):
-        v,t=effective(dict.fromkeys(KEYS,'12.34'),{'milk_profit':'0.00'})
+    def test_zero_is_value(self):
+        v,t=effective({**dict.fromkeys(KEYS,'12.34'),'milk_profit':'0.00'})
         self.assertEqual(v['milk_profit']['value'],'0.00');self.assertEqual(t['milk'],'12.34')
-    def test_cleared_manual_restores_auto(self):
-        v,t=effective(dict.fromkeys(KEYS,'12.34'),{'milk_profit':None});self.assertEqual(v['milk_profit']['value'],'12.34')
     def test_missing_not_zero(self):
-        v,t=effective({'goods':'10','deduction':'0'},{});self.assertIsNone(t['health']);self.assertIsNone(t['all'])
+        v,t=effective({'goods':'10','deduction':'0'});self.assertIsNone(t['health']);self.assertIsNone(t['all'])
     def test_nonfinite_rejected(self):
         for n in ['NaN','Infinity','-Infinity','bad']:
             with self.assertRaises(ValueError):money(n)
     def test_decimal_rounding(self):self.assertEqual(money('32.535'),'32.54')
     def test_periods(self):
         self.assertEqual(months('2026-12',2),['2026-12','2027-01']);self.assertEqual(months('2027-01',1),['2027-01']);self.assertEqual(months('2027-02',2),['2027-02','2027-03'])
-        for m,n in [('2026-09',2),('2025-09',1),('2027-01',2),('2026-00',1)]:
+        self.assertEqual(months('2027-04',2),['2027-04','2027-05'])  # 2027-04 起不能再报错
+        for m,n in [('2026-09',2),('2025-09',1),('2027-01',2),('2026-00',1),('2099-02',2),('26-02',1)]:
             with self.assertRaises(ValueError):months(m,n)
     def test_dst_boundaries(self):
         first,end=utc_bounds('2026-09');self.assertEqual(str(first),'2026-08-31 12:00:00');self.assertEqual(str(end),'2026-09-30 11:00:00')
@@ -47,40 +46,61 @@ class OrderTests(unittest.TestCase):
     def row(self,**kwargs):
         return {'orderNo':'A','status':'PENDING_PAYMENT','subtotal':'10.25','name':'钱芳','shippingFee':'7.00','normal':[{'weight':'.36','quantity':1}],'special':[],'shipments':[{'trackingNo':'WAYBILL-A'}],**kwargs}
     def test_unpaid_included_and_min_weight(self):
-        r=order_figures([self.row()]);self.assertEqual(r['goods'],'10.25');self.assertEqual(r['deduction'],'2.50')
+        r=order_figures([self.row()]);self.assertEqual(r['goods'],'10.25');self.assertEqual(r['deduction'],'2.00')
     def test_cancelled_excluded(self):
         r=order_figures([self.row(status='CANCELLED')]);self.assertEqual(r['goods'],'0.00');self.assertEqual(r['deduction'],'0.00')
     def test_special_weight_and_rounding(self):
-        r=order_figures([self.row(normal=[{'weight':'1.75','quantity':1}],special=[{'unitWeightKg':'.2','quantity':1,'customerShippingRate':'7','isFinalized':True}],shippingFee='14')]);self.assertEqual(r['deduction'],'5.00');self.assertEqual(r['orders'][0]['billableWeight'],'2')
+        r=order_figures([self.row(normal=[{'weight':'1.75','quantity':1}],special=[{'unitWeightKg':'.2','quantity':1,'customerShippingRate':'7','isFinalized':True}],shippingFee='14')]);self.assertEqual(r['deduction'],'4.00');self.assertEqual(r['orders'][0]['billableWeight'],'2')
     def test_full_rate_no_deduction(self):self.assertEqual(order_figures([self.row(shippingFee='11')])['deduction'],'0.00')
     def test_mixed_rate_unresolved(self):
         r=order_figures([self.row(shippingFee='8')]);self.assertIsNone(r['deduction'])
+    def test_mixed_7_and_11_deducts_only_the_7_part(self):
+        # 网站 0.8kg×7 + 代买 0.2kg×11
+        sp=[{'unitWeightKg':'.2','quantity':1,'customerShippingRate':'11','isFinalized':True}]
+        r=order_figures([self.row(normal=[{'weight':'.8','quantity':1}],special=sp,shippingFee='7.80',standardShippingFee='5.60')])
+        self.assertEqual(r['errors'],[]);self.assertEqual(r['deduction'],'1.60')
+    def test_website_11_with_special_7_deducts_special_only(self):
+        sp=[{'unitWeightKg':'.5','quantity':1,'customerShippingRate':'7','isFinalized':True}]
+        r=order_figures([self.row(normal=[{'weight':'.5','quantity':1}],special=sp,shippingFee='9.00',standardShippingFee='5.50')])
+        self.assertEqual(r['errors'],[]);self.assertEqual(r['deduction'],'1.00')
+    def test_special_only_mixed_rates_split_by_weight(self):
+        sp=[{'unitWeightKg':'.2','quantity':1,'customerShippingRate':rate,'isFinalized':True} for rate in ('7','11')]
+        r=order_figures([self.row(normal=[],special=sp,shippingFee='9.00',standardShippingFee='0')])
+        self.assertEqual(r['errors'],[]);self.assertEqual(r['deduction'],'1.00')
+    def test_zero_shipping_special_only_still_unresolved(self):
+        sp=[{'unitWeightKg':'.2','quantity':3,'customerShippingRate':'0','isFinalized':True}]
+        r=order_figures([self.row(normal=[],special=sp,shippingFee='0',standardShippingFee='0')]);self.assertIsNone(r['deduction'])
+    def test_rates_from_shop_setting_apply_by_order_time(self):
+        rates=[{'from':'1970-01-01T00:00:00.000Z','customerRate':7,'agentRate':9},{'from':'2026-12-10T00:00:00.000Z','customerRate':7.5,'agentRate':10}]
+        old=order_figures([self.row(createdAt='2026-12-09T10:00:00.1')],rates)
+        new=order_figures([self.row(createdAt='2026-12-10T10:00:00.1',shippingFee='7.50')],rates)
+        self.assertEqual(old['deduction'],'2.00');self.assertEqual(new['deduction'],'2.50')
     def test_unfinalized_goods_unresolved(self):
         r=order_figures([self.row(special=[{'unitWeightKg':'0','quantity':1,'customerShippingRate':'7','isFinalized':False}])]);self.assertIsNone(r['goods'])
     def test_split_waybills_do_not_change_order_weight(self):
         a=order_figures([self.row(shipments=[{'trackingNo':'W1'}])])
         b=order_figures([self.row(shipments=[{'trackingNo':'W1'},{'trackingNo':'W2'}])])
-        self.assertEqual(a['deduction'],'2.50');self.assertEqual(b['deduction'],a['deduction'])
+        self.assertEqual(a['deduction'],'2.00');self.assertEqual(b['deduction'],a['deduction'])
     def test_separate_orders_each_get_minimum(self):
         a=self.row(orderNo='A',normal=[{'weight':'.15','quantity':1}])
         b=self.row(orderNo='B',normal=[{'weight':'.40','quantity':1}])
-        self.assertEqual(order_figures([a,b])['deduction'],'5.00')
+        self.assertEqual(order_figures([a,b])['deduction'],'4.00')
     def test_round_each_order_before_sum(self):
         a=self.row(orderNo='A',normal=[{'weight':'1.01','quantity':1}],shippingFee='7.70')
         b=self.row(orderNo='B',normal=[{'weight':'1.01','quantity':1}],shippingFee='7.70')
-        self.assertEqual(order_figures([a,b])['deduction'],'5.50')
+        self.assertEqual(order_figures([a,b])['deduction'],'4.40')
     def test_order_weight_authoritative_before_waybill_recorded(self):
-        self.assertEqual(order_figures([self.row(shipments=[])])['deduction'],'2.50')
+        self.assertEqual(order_figures([self.row(shipments=[])])['deduction'],'2.00')
     def test_manual_order_weight_override(self):
         # 真实订单 8287：商品 1.2kg + 代买 0.2kg（不收运费），后台改重量为 1.5kg → 网站商品按 1.3kg×7 收 9.10
         r=order_figures([self.row(normal=[{'weight':'.3','quantity':4}],special=[{'unitWeightKg':'.2','quantity':1,'customerShippingRate':'0','isFinalized':True}],shippingFee='9.10',standardShippingFee='9.10',weightOverrideKg='1.500')])
-        self.assertEqual(r['errors'],[]);self.assertEqual(r['deduction'],'3.25');self.assertEqual(r['orders'][0]['billableWeight'],'1.5')
+        self.assertEqual(r['errors'],[]);self.assertEqual(r['deduction'],'2.60');self.assertEqual(r['orders'][0]['billableWeight'],'1.5')
     def test_override_must_match_fee(self):
         r=order_figures([self.row(shippingFee='9.10',standardShippingFee='9.10',weightOverrideKg='2')]);self.assertIsNone(r['deduction'])
     def test_box_minimum_weight(self):
         # 真实订单 8842：8 件共 1.6kg，装 2 箱，每箱最低 1kg → 按 2kg×7 收 14.00
         r=order_figures([self.row(normal=[{'weight':'.2','quantity':8}],shippingFee='14.00',standardShippingFee='14.00',weightOverrideKg=None)])
-        self.assertEqual(r['errors'],[]);self.assertEqual(r['deduction'],'5.00');self.assertEqual(r['orders'][0]['billableWeight'],'2')
+        self.assertEqual(r['errors'],[]);self.assertEqual(r['deduction'],'4.00');self.assertEqual(r['orders'][0]['billableWeight'],'2')
     def test_box_minimum_cannot_exceed_piece_count(self):
         r=order_figures([self.row(normal=[{'weight':'.8','quantity':2}],shippingFee='21.00')]);self.assertIsNone(r['deduction'])
     def test_fee_below_item_weight_unresolved(self):
@@ -197,7 +217,7 @@ class APITests(unittest.TestCase):
     def test_home_office_export(self):
         r=self.c.get('/api/home-office/export?year=2026');self.assertEqual(r.status_code,200)
         from openpyxl import load_workbook;from io import BytesIO
-        ws=load_workbook(BytesIO(r.data)).active;self.assertEqual(ws['A3'].value,'2025-04');self.assertEqual(ws['H3'].value,'=SUM(B3:G3)');self.assertEqual(ws['A15'].value,'全年合计')
+        ws=load_workbook(BytesIO(r.data)).active;self.assertEqual(ws['A3'].value,'2025-04');self.assertEqual(ws['G3'].value,'=SUM(B3:F3)');self.assertEqual(ws['A15'].value,'全年合计')
 
 class AnnualExportTests(unittest.TestCase):
     def setUp(self):
@@ -248,7 +268,11 @@ class SharedSourceTests(unittest.TestCase):
         c=app.test_client();c.get('/')
         with c.session_transaction() as sess:csrf=sess['csrf']
         with patch.dict(os.environ,{'XERO_BROKER_URL':'http://broker:8093'}):
-            r=c.post('/api/xero/company',json={'tenantId':'different-tenant'},headers={'X-CSRF-Token':csrf});self.assertEqual(r.status_code,400)
+            r=c.post('/api/xero/company',json={'tenantId':'different-tenant'},headers={'X-CSRF-Token':csrf});self.assertEqual(r.status_code,404)  # 独立授权与选公司已删除
+            r=c.post('/api/xero/config',json={'clientId':'x','clientSecret':'y'},headers={'X-CSRF-Token':csrf});self.assertEqual(r.status_code,404)
+    def test_no_broker_url_fails_without_standalone_token(self):
+        with patch.dict(os.environ,{'XERO_BROKER_URL':''}):
+            with self.assertRaises(ValueError):s.xero_get('Payments',{'page':1})
 
 class TnPurchaseTests(unittest.TestCase):
     TN='d8f09ade-93ca-4667-98e8-a6916d6db7af'
@@ -517,6 +541,7 @@ class XeroContactsTests(unittest.TestCase):
 class XeroDraftTests(unittest.TestCase):
     def setUp(self):
         self.old=(s.DATA,s.broker_draft,s.broker_status);s.DATA=Path(tempfile.mkdtemp(prefix='gst-draft-'))
+        s.xero_get=lambda path,params=None,connections=False:{'Invoices':[]}   # Xero 里还没有这个发票号
         self.sent=[];s.broker_status=lambda:{'authorized':True,'invoiceWrite':True}
         def fake(body):
             self.sent.append(body);return {'ok':True,'invoiceId':'ce710cd5-faba-4f8a-9546-a8be4b33c668','invoiceNumber':body['number'],'status':'DRAFT'}
@@ -575,6 +600,12 @@ class XeroIssueTests(unittest.TestCase):
         self.sent=[];self.mail=[];self.appr=[];s.broker_approve=lambda i:self.appr.append(i) or True;s.broker_status=lambda:{'authorized':True,'invoiceWrite':True}
         s.broker_draft=lambda b:(self.sent.append(b),{'ok':True,'invoiceId':'ce710cd5-faba-4f8a-9546-a8be4b33c668','status':'DRAFT'})[1]
         s.broker_email=lambda i:self.mail.append(i) or True
+        self.xero_rows=[]   # Xero 里已有的销售发票
+        def fake_get(path,params=None,connections=False):
+            where=(params or {}).get('where','');rows=self.xero_rows
+            if 'InvoiceNumber==' in where:rows=[r for r in rows if r['InvoiceNumber']==where.split('InvoiceNumber==')[1].strip('"')]
+            return {'Invoices':rows}
+        s.xero_get=fake_get;__import__('sys').modules['app']._ORG_NEXT['at']=0
         self.c=app.test_client();self.c.get('/')
         with self.c.session_transaction() as sess:self.h={'X-CSRF-Token':sess['csrf']}
         self.cid=self.c.post('/api/invoice/contact',json={'name':'Acme Ltd','email':'a@b.co'},headers=self.h).get_json()['id']
@@ -592,6 +623,23 @@ class XeroIssueTests(unittest.TestCase):
         r=self.c.post('/api/invoice/xero',json=self.body('send'),headers=self.h).get_json()
         self.assertEqual((r['invoice']['xero'],r['sent'],len(self.mail),len(self.appr)),('sent',True,1,1));self.assertNotIn('approve',self.sent[0])  # 永远先建草稿
         self.assertEqual(self.c.get('/api/invoice').get_json()['invoices'][0]['xero'],'sent')
+
+    def test_number_taken_in_xero_with_same_content_is_not_duplicated(self):
+        self.xero_rows=[{'InvoiceNumber':'INV-7','Status':'AUTHORISED','Total':115,'Contact':{'Name':'acme ltd'},'LineItems':[{'Description':'Freight'}]}]
+        r=self.c.post('/api/invoice/xero',json=self.body('send'),headers=self.h)
+        self.assertEqual(r.status_code,400);self.assertIn('内容相同',r.get_json()['error']);self.assertEqual((self.sent,self.mail),([],[]))
+
+    def test_number_taken_in_xero_with_other_content_gets_new_number(self):
+        self.xero_rows=[{'InvoiceNumber':'INV-7','Status':'AUTHORISED','Total':59.66,'Contact':{'Name':'Other'},'LineItems':[{'Description':'x'}]},
+                        {'InvoiceNumber':'INV-9','Status':'AUTHORISED','Total':1,'Contact':{'Name':'Other'},'LineItems':[]}]
+        r=self.c.post('/api/invoice/xero',json=self.body('send'),headers=self.h).get_json()
+        self.assertEqual(r['renumbered'],{'from':'INV-7','to':'INV-10'});self.assertEqual(r['invoice']['number'],'INV-10')
+        self.assertIn('INV-7',r['invoice']['note']);self.assertEqual(self.sent[0]['number'],'INV-10');self.assertEqual(len(self.mail),1)
+
+    def test_voided_same_number_is_not_reusable(self):
+        self.xero_rows=[{'InvoiceNumber':'INV-7','Status':'VOIDED','Total':115,'Contact':{'Name':'Acme Ltd'},'LineItems':[{'Description':'Freight'}]}]
+        r=self.c.post('/api/invoice/xero',json=self.body('manual'),headers=self.h).get_json()
+        self.assertEqual(r['renumbered']['from'],'INV-7')
 
     def test_send_needs_email_and_bad_mode_rejected(self):
         d=s.read('invoicing.json',{});d['contacts'][self.cid]['email']='';s.save('invoicing.json',d)
@@ -667,6 +715,7 @@ class InvoiceSheetTests(unittest.TestCase):
 class NewContactIssueTests(unittest.TestCase):
     def setUp(self):
         self.old=(s.DATA,s.broker_draft,s.broker_status,s.broker_email,s.xero_get,s.broker_approve);s.DATA=Path(tempfile.mkdtemp(prefix='gst-newc-'))
+        s.xero_get=lambda path,params=None,connections=False:{'Invoices':[]}   # Xero 里还没有这个发票号
         self.sent=[];s.broker_status=lambda:{'authorized':True,'invoiceWrite':True}
         s.broker_draft=lambda b:(self.sent.append(b),{'ok':True,'invoiceId':'ce710cd5-faba-4f8a-9546-a8be4b33c668','status':'DRAFT','contactId':'11111111-2222-3333-4444-555555555555'})[1]
         s.broker_approve=lambda i:True;s.broker_email=lambda i:True
@@ -737,6 +786,7 @@ class HistoryAndDraftTests(unittest.TestCase):
         self.appr=[];self.mail=[];s.broker_status=lambda:{'authorized':True,'invoiceWrite':True}
         s.broker_draft=lambda b:{'ok':True,'invoiceId':'ce710cd5-faba-4f8a-9546-a8be4b33c668','status':'DRAFT','contactId':'11111111-2222-3333-4444-555555555555'}
         s.broker_approve=lambda i:self.appr.append(i) or True;s.broker_email=lambda i:self.mail.append(i) or True
+        s.xero_get=lambda path,params=None,connections=False:{'Invoices':[]}   # Xero 里还没有这个发票号
         self.c=app.test_client();self.c.get('/')
         with self.c.session_transaction() as sess:self.h={'X-CSRF-Token':sess['csrf']}
     def tearDown(self):s.DATA,s.broker_draft,s.broker_status,s.broker_email,s.xero_get,s.broker_approve=self.old
@@ -914,40 +964,80 @@ class MultilineDescriptionTests(unittest.TestCase):
         self.assertEqual((t[0]['join'],t[0]['children'][0]['suffix'],t[0]['children'][1]['join'],t[0]['children'][1]['suffix']),('lines','pickday','',''))
         self.assertEqual(t[0]['description'],'Delivery for DB')   # 有下级的主菜单也保存开票内容（标题行）
 
-class EvTests(unittest.TestCase):
+
+
+class AnnualFillTests(unittest.TestCase):
+    """复制文本后填年度表：只填空着的明细格，已有不同的数不覆盖。"""
+    def book(self,filled=None):
+        from datetime import datetime
+        wb=Workbook();ws=wb.active;ws.title='GST RETURN - 2026'
+        ws['C2']='Sales-Milk Powder';ws['D2']='Sales-Overseas'
+        for i,(y,m) in enumerate([(2026,m) for m in range(4,13)]+[(2027,m) for m in range(1,4)]):
+            r=3+i;ws.cell(r,2).value=datetime(y,m,1);ws[f'C{r}']=f'=K{r}+L{r}';ws[f'D{r}']=f'=I{r}+J{r}';ws[f'F{r}']=0;ws[f'G{r}']=f'=SUM(C{r}:F{r})'
+        ws['G15']='=SUM(G3:G14)'
+        for c,v in (filled or {}).items():ws[c]=v
+        out=tempfile.mkdtemp(prefix='gst-annual-');p=Path(out)/'GST RETURN - Annual.xlsx';wb.save(p);return Path(out),p
+    def snap(self,**kw):
+        v=lambda x:{'value':x}
+        return {'id':'abc','complete':True,'months':[{'month':'2026-10','values':{'goods':v('1495.77'),'deduction':v('20.20'),'freight':v('225.46'),'milk_cost':v('200.00'),'milk_profit':v('60.00')}}],**kw}
+    def cells(self,p):
+        from openpyxl import load_workbook
+        ws=load_workbook(p)['GST RETURN - 2026'];return [ws[f'{c}9'].value for c in 'IJKL']
+    def test_fills_blank_cells_and_reads_back(self):
+        import annual_fill,history_import
+        d,p=self.book();res=annual_fill.fill(d,p,self.snap())
+        self.assertEqual((res['filled'],res['skipped']),(['2026-10'],[]));self.assertEqual(self.cells(p),[1475.57,225.46,200.0,60.0])
+        r=history_import.parse_history(p.read_bytes())['rows']['2026-10'];self.assertEqual((r['milk'],r['health']),('260.00','1701.03'))
+        self.assertEqual(len(list((d/'annual-fill-backups').iterdir())),1)  # 写前备份
+    def test_second_run_changes_nothing(self):
+        import annual_fill
+        d,p=self.book();annual_fill.fill(d,p,self.snap());raw=p.read_bytes()
+        res=annual_fill.fill(d,p,self.snap());self.assertEqual((res['filled'],res['same']),([],['2026-10']));self.assertEqual(p.read_bytes(),raw)
+    def test_existing_different_value_is_not_overwritten(self):
+        import annual_fill
+        d,p=self.book({'I9':1000,'J9':1,'K9':2,'L9':3});raw=p.read_bytes()
+        res=annual_fill.fill(d,p,self.snap());self.assertEqual(res['filled'],[]);self.assertIn('没有覆盖',res['skipped'][0]['reason']);self.assertEqual(p.read_bytes(),raw)
+    def test_incomplete_or_open_workbook_refused(self):
+        import annual_fill
+        d,p=self.book()
+        with self.assertRaises(ValueError):annual_fill.fill(d,p,self.snap(complete=False))
+        (d/'~$GST RETURN - Annual.xlsx').write_text('x')
+        with self.assertRaises(ValueError):annual_fill.fill(d,p,self.snap())
+
+class MilkMappingKeepTests(unittest.TestCase):
+    """NAS 奶粉发货记录追加新行时，已确认月份的格子值不变就保留映射；值变了才作废。"""
     def setUp(self):
-        self.old=s.DATA;s.DATA=Path(tempfile.mkdtemp(prefix='gst-ev-'));app.config['TESTING']=True;self.c=app.test_client()
-        (s.DATA/'ev-push-key').write_text('e'*64);self.h={'X-Internal-Token':'e'*64}
-    def tearDown(self):s.DATA=self.old
-    def test_token_required(self):
-        body={'month':'2026-11','dayKwh':1,'nightKwh':2,'final':True}
-        self.assertEqual(self.c.post('/api/internal/ev-reading',json=body).status_code,401)
-        self.assertEqual(self.c.post('/api/internal/ev-reading',json=body,headers={'X-Internal-Token':'wrong'}).status_code,401)
-        (s.DATA/'shop-broker-key').write_text('k'*64)   # 麦子的令牌不能用来上报
-        self.assertEqual(self.c.post('/api/internal/ev-reading',json=body,headers={'X-Internal-Token':'k'*64}).status_code,401)
-        import ev;self.assertEqual(ev.view()['readings'],{})
-    def test_amount_uses_day_night_rates_and_gst(self):
-        import ev
-        self.assertEqual(self.c.post('/api/internal/ev-reading',json={'month':'2026-11','dayKwh':'10','nightKwh':'100.5','final':True},headers=self.h).status_code,200)
-        v=ev.view();r=v['readings']['2026-11']
-        self.assertEqual(v['rates'],{'day':'31.78','night':'15.87'})
-        self.assertEqual(r['amount'],'22.00')   # (10×31.78 + 100.5×15.87) ÷ 100 × 1.15 = 21.9965…
-        self.assertTrue(r['final'])
-        self.assertEqual(ev.save_rates({'day':'30','night':'10'})['readings']['2026-11']['amount'],'15.01')
-        self.assertEqual(ev.rates(),{'day':'30','night':'10'})
-    def test_final_not_overwritten_by_partial(self):
-        import ev
-        post=lambda b:self.c.post('/api/internal/ev-reading',json=b,headers=self.h)
-        post({'month':'2026-11','dayKwh':5,'nightKwh':5,'final':False})
-        post({'month':'2026-11','dayKwh':6,'nightKwh':7,'final':False})
-        self.assertEqual(ev.view()['readings']['2026-11']['nightKwh'],'7.000')
-        post({'month':'2026-11','dayKwh':8,'nightKwh':90,'final':True})
-        self.assertTrue(post({'month':'2026-11','dayKwh':0,'nightKwh':0,'final':False}).get_json()['kept'])
-        r=ev.view()['readings']['2026-11'];self.assertEqual((r['dayKwh'],r['nightKwh'],r['final']),('8.000','90.000',True))
-    def test_bad_input_rejected(self):
-        import ev
-        for b in [{'month':'2026-13','dayKwh':1,'nightKwh':1},{'month':'2026-11','dayKwh':-1,'nightKwh':1},{'month':'2026-11','dayKwh':'unknown','nightKwh':1},{'month':'2026-11','dayKwh':1},{'month':'2026-11','dayKwh':'NaN','nightKwh':1},None]:
-            self.assertEqual(self.c.post('/api/internal/ev-reading',json=b,headers=self.h).status_code,400,b)
-        self.assertEqual(ev.view()['readings'],{})
-        for b in [{'day':'x','night':'1'},{'day':'-1','night':'1'},{'day':'1'}]:
-            with self.assertRaises(ValueError):ev.save_rates(b)
+        self.dir=Path(tempfile.mkdtemp());self.old=s.DATA;s.DATA=Path(tempfile.mkdtemp())
+        self.env=patch.dict(os.environ,{'MILK_NAS_DIR':str(self.dir)});self.env.start()
+    def tearDown(self):self.env.stop();s.DATA=self.old
+    def write(self,**cells):
+        wb=Workbook()
+        for k,v in cells.items():wb.active[k]=v
+        wb.save(self.dir/'奶粉发货记录2026.xlsx')
+    def test_append_keeps_changed_drops(self):
+        self.write(A27=12.5);s.sync_nas();s.save('milk-mappings.json',{'2026-08':{'cells':['A27']}})
+        self.assertEqual(s.milk('2026-08'),'12.50')
+        self.write(A27=12.5,A40=99);s.sync_nas()
+        self.assertEqual(s.milk('2026-08'),'12.50')
+        self.write(A27=13,A40=99);s.sync_nas()
+        self.assertEqual(s.read('milk-mappings.json',{}),{})
+        with self.assertRaises(ValueError):s.milk('2026-08')
+
+class TemplateLimitTests(unittest.TestCase):
+    """开过票的长描述（≤500、多行）存成常用内容后，删除其中一个不能再因 200 字上限失败。"""
+    def test_long_multiline_template_roundtrip(self):
+        import invoicing
+        c={'id':'x','name':'A','email':'','lastInvoice':'','xeroId':'','codes':[],'templates':[]}
+        inv=invoicing.clean_invoice({'number':'INV-1','date':'2026-12-01','lines':[{'description':'line1\n'+'x'*250,'unitAmount':'1'},{'description':'Short','unitAmount':'1'}]},c)
+        invoicing.remember(c,inv)
+        self.assertTrue(c['templates'][1]['description'].startswith('line1\nx'))
+        out=invoicing.clean_contact({'name':'A','templates':c['templates'][1:]},c)
+        self.assertEqual(len(out['templates']),1)
+        with self.assertRaises(ValueError):invoicing.clean_template({'description':'x'*(invoicing.MAX_DESC+1)})
+
+class OrgWideNumberTests(unittest.TestCase):
+    def test_local_duplicate_across_contacts(self):
+        import app as a
+        d={'invoices':[{'number':'INV-0009','contactName':'Other Ltd'}]}
+        with self.assertRaises(ValueError):a._local_dup(d,'inv-0009 ')
+        a._local_dup(d,'INV-0010')

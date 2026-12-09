@@ -22,7 +22,7 @@ function render(){
     return b.join('');
   };
   const local=rows.filter(r=>r.kind==='draft'),sent=rows.filter(r=>r.kind!=='draft');
-  const stat=r=>esc(LABEL[r.status]||r.status)+(r.atNz?`<br><small>${esc(r.atNz)}（新西兰）${r.error?' · '+esc(r.error):''}</small>`:'');
+  const stat=r=>esc(LABEL[r.status]||r.status)+(r.note?`<br><small>${esc(r.note)}</small>`:'')+(r.atNz?`<br><small>${esc(r.atNz)}（新西兰）${r.error?' · '+esc(r.error):''}</small>`:'');
   g('hxLocal').innerHTML='<colgroup><col style="width:170px"><col style="width:108px"><col style="width:108px"><col style="width:108px"><col><col style="width:110px"><col style="width:260px"></colgroup><thead><tr><th>联系人</th><th>开票日期</th><th>到期日期</th><th>发票号</th><th>内容</th><th class="money">总金额</th><th><div class="th-ops"><span>操作</span><button id="hxNew" class="mini hx-new btn-issue" type="button">开票</button></div></th></tr></thead><tbody>'
    +(local.length?local.map(r=>`<tr>${COLS(r)}<td class="ops">${ops(r)}</td></tr>`).join(''):'<tr><td colspan="7"><span class="note">没有本地保存的草稿。点右上角的“开票”新建一张。</span></td></tr>')+'</tbody>';
   g('hxSent').innerHTML='<colgroup><col style="width:170px"><col style="width:108px"><col style="width:108px"><col style="width:108px"><col><col style="width:110px"><col style="width:170px"><col style="width:260px"></colgroup><thead><tr><th>联系人</th><th>开票日期</th><th>到期日期</th><th>发票号</th><th>内容</th><th class="money">总金额</th><th>状态</th><th>操作</th></tr></thead><tbody>'

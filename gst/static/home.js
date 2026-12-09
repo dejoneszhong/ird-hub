@@ -1,5 +1,5 @@
 (()=>{
-const g=id=>document.getElementById(id),cols=[['electric','电费'],['ev','EV charge'],['gas','煤气'],['insurance','保险'],['mortgage','房屋贷款'],['rates','地税']];
+const g=id=>document.getElementById(id),cols=[['electric','电费'],['gas','煤气'],['insurance','保险'],['mortgage','房屋贷款'],['rates','地税']];
 let data=null;
 function tab(){const h=location.hash,route=h.startsWith('#settings')?'settings':h==='#invoice-terms'?'terms':h==='#invoice-history'?'history':h==='#invoice'?'invoice':h.startsWith('#gst')?'gst':h.startsWith('#home')?'home':h==='#payroll-bonus'?'bonus':(h==='#payroll-overview'||h.startsWith('#overview'))?'overview':'cycle';const view={overview:'Overview',cycle:'Payroll',bonus:'Payroll',gst:'Gst',home:'Home',invoice:'Invoice',history:'History',terms:'Terms',settings:'Settings'}[route];for(const k of ['Overview','Payroll','Gst','Home','Invoice','History','Terms','Settings'])g('tab'+k).hidden=k!==view;const sel={PayrollOverview:route==='overview',Payroll:route==='cycle'||route==='bonus'||route==='overview',PayrollCycle:route==='cycle'||route==='bonus',Gst:route==='gst',Home:route==='home',Invoice:route==='invoice'||route==='terms'||route==='history',InvoiceHistory:route==='history'||route==='invoice',InvoiceTerms:route==='terms',Settings:route==='settings'};document.querySelectorAll('.nav a').forEach(a=>a.setAttribute('aria-selected','false'));for(const k in sel)g('nav'+k).setAttribute('aria-selected',String(sel[k]));if(route==='cycle'||route==='bonus'){window.loadPayroll('week');g('payrollSub').textContent='本周工资 · 税前奖金、Xero 过账、转账三步'}if(route==='home'){const input=h==='#home-input';g('homeInput').hidden=!input;g('homeReport').hidden=input;g('homeSub').textContent=input?'账单与条款 · 上传账单 PDF 与固定费用条款（读出的金额要你确认才会填进报表）':'费用报表 · 按财年（4 月至次年 3 月）逐月记录';g('navHomeInput').setAttribute('aria-selected',String(input));g('navHomeReport').setAttribute('aria-selected',String(!input))}if(route==='gst'){const input=h==='#gst-input';g('gstResult').hidden=input;g('gstInput').hidden=!input;g('gstName').textContent=input?'基础数据':'申报结果';g('navGstResult').setAttribute('aria-selected',String(!input));g('navGstInput').setAttribute('aria-selected',String(input))}if(route==='overview'&&window.loadOverview)window.loadOverview();if(route==='settings'){const x=h==='#settings-xero';g('setLogin').hidden=x;g('setXero').hidden=!x;g('setSub').textContent=x?'Xero 连接 · 连接状态与代理运费口径':'登入 · 指纹登入';g('navSetLogin').setAttribute('aria-selected',String(!x));g('navSetXero').setAttribute('aria-selected',String(x))}if(route==='invoice'&&window.loadInvoice)window.loadInvoice();if(route==='terms'&&window.loadTerms)window.loadTerms();if(route==='history'&&window.loadHistory)window.loadHistory();if(route==='home'&&!data)load()}
 const sum=(rows,k)=>rows.reduce((a,r)=>a+(r[k]===null||r[k]===''?0:Math.round(Number(r[k])*100)),0)/100;
@@ -54,13 +54,10 @@ function autoSave(){
 const fieldNames={electric:'电费',gas:'煤气',rates:'地税'},kindFields={genesis:['electric','gas'],rates:['rates']};
 const escH=v=>String(v??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 const monthRow=m=>{if(!/^\d{4}-(0[1-9]|1[0-2])$/.test(m)||!data)return null;const [y,mm]=m.split('-').map(Number),rows=data.years[String(mm>=4?y+1:y)];return rows?rows.find(x=>x.month===m):null};
-// 电费 = Genesis 账单电费 − 当月 EV charge（用户 2026-11-10 确认：EV charge 从电费账单里拆出来单列）
-function electricAfterEv(bill,m){const row=monthRow(m),ev=row&&row.ev!==null&&row.ev!==''?Number(row.ev):null;if(bill==null||bill==='')return {value:'',note:''};if(ev===null||!Number.isFinite(ev))return {value:String(bill),note:'该月 EV charge 还没填：填好后，电费 = 账单电费 − EV charge'};return {value:(Math.round((Number(bill)-ev)*100)/100).toFixed(2),note:'电费 = 账单电费 $'+Number(bill).toFixed(2)+' − EV charge $'+ev.toFixed(2)}}
 function showBill(kind,r){
-  const box=g('billResult'),fields=kindFields[kind],month=r.month||'',ea=kind==='genesis'?electricAfterEv(r.suggest.electric,month):null;
+  const box=g('billResult'),fields=kindFields[kind],month=r.month||'';
   box.hidden=false;
-  box.innerHTML=`<div class="bill-result"><p class="note">来源：${escH(r.saved)}</p>${r.note?`<p class="ov-warn">${escH(r.note)}</p>`:''}<p>以下是从账单里读出的<strong>建议值</strong>，请核对账单后确认；读不准的请直接改。</p><div class="fields"><label>月份 <input type="month" id="billMonth" value="${escH(month)}"></label>${fields.map(f=>`<label>${fieldNames[f]} (NZD) <input id="bill_${f}" inputmode="decimal" value="${escH(f==='electric'&&ea?ea.value:(r.suggest[f]??''))}" placeholder="不填则不改"></label>`).join('')}</div>${ea?`<p class="note" id="billEvNote">${escH(ea.note)}</p>`:''}${r.suggest.total?`<p class="note">账单总额：$${escH(r.suggest.total)}${r.suggest.credit?`（另有抵扣 $${escH(String(r.suggest.credit).replace('-',''))}，不计入电费和煤气）`:''}</p>`:''}<div class="actions"><button id="billApply" type="button">填入表格</button><button id="billCancel" class="secondary" type="button">取消</button></div>${r.lines.length?`<details class="inner"><summary>账单中读到的金额（${r.lines.length} 行）</summary><div class="scroll"><table><tbody>${r.lines.map(l=>`<tr><td>${escH(l.label)}</td><td class="money">${l.amounts.map(a=>'$'+escH(a)).join(' / ')}</td></tr>`).join('')}</tbody></table></div></details>`:''}</div>`;
-  if(ea)g('billMonth').onchange=()=>{const x=electricAfterEv(r.suggest.electric,g('billMonth').value);g('bill_electric').value=x.value;g('billEvNote').textContent=x.note};
+  box.innerHTML=`<div class="bill-result"><p class="note">来源：${escH(r.saved)}</p>${r.note?`<p class="ov-warn">${escH(r.note)}</p>`:''}<p>以下是从账单里读出的<strong>建议值</strong>，请核对账单后确认；读不准的请直接改。</p><div class="fields"><label>月份 <input type="month" id="billMonth" value="${escH(month)}"></label>${fields.map(f=>`<label>${fieldNames[f]} (NZD) <input id="bill_${f}" inputmode="decimal" value="${escH((r.suggest[f]??''))}" placeholder="不填则不改"></label>`).join('')}</div>${r.suggest.total?`<p class="note">账单总额：$${escH(r.suggest.total)}${r.suggest.credit?`（另有抵扣 $${escH(String(r.suggest.credit).replace('-',''))}，不计入电费和煤气）`:''}</p>`:''}<div class="actions"><button id="billApply" type="button">填入表格</button><button id="billCancel" class="secondary" type="button">取消</button></div>${r.lines.length?`<details class="inner"><summary>账单中读到的金额（${r.lines.length} 行）</summary><div class="scroll"><table><tbody>${r.lines.map(l=>`<tr><td>${escH(l.label)}</td><td class="money">${l.amounts.map(a=>'$'+escH(a)).join(' / ')}</td></tr>`).join('')}</tbody></table></div></details>`:''}</div>`;
   g('billCancel').onclick=()=>{box.hidden=true;box.innerHTML=''};
   g('billApply').onclick=()=>{
     const m=g('billMonth').value;if(!/^\d{4}-(0[1-9]|1[0-2])$/.test(m)){g('hoStatus').textContent='请先选择账单所属月份';return}
@@ -163,45 +160,15 @@ async function readTermsSource(kind,name){
 }
 const termsReady=loadTerms();
 
-// 上传与填写：5 个横向分页（电费 / 地税 / 保险 / 房贷 / EV charge）
+// 上传与填写：4 个横向分页（电费 / 地税 / 保险 / 房贷）
 {
   const showPane=k=>{
     g('hiTabs').querySelectorAll('a').forEach(a=>a.setAttribute('aria-selected',String(a.dataset.p===k)));
     document.querySelectorAll('#hiBody .hi-pane').forEach(el=>el.hidden=el.dataset.pane!==k);
-    g('hiTermsActions').hidden=!(k==='insurance'||k==='mortgage');if(k==='ev'&&window.evDraw)evLoad().then(window.evDraw);
+    g('hiTermsActions').hidden=!(k==='insurance'||k==='mortgage');
     g('billResult').hidden=!(k==='genesis'||k==='rates')||!g('billResult').innerHTML;
   };
   g('hiTabs').querySelectorAll('a').forEach(a=>a.onclick=e=>{e.preventDefault();showPane(a.dataset.p)});
-  let evYear='';
-  let evInfo=null,evErr='';
-  const evLoad=async()=>{try{const r=await fetch('/api/home-office/ev',{cache:'no-store'}),v=await r.json();if(!r.ok)throw Error(v.error);evInfo=v;evErr=''}catch(e){evErr='Home Assistant 电量读取失败：'+e.message}};
-  const evKeys=()=>data?Object.keys(data.years).sort():[];
-  const evDraw=()=>{
-    if(!data)return;const ks=evKeys();if(!ks.includes(evYear)){const n=nzToday(),y=Number(n.slice(0,4)),m=Number(n.slice(5,7)),cur=String(m>=4?y+1:y);evYear=ks.includes(cur)?cur:ks[ks.length-1]}
-    g('evTabs').innerHTML=ks.map(y=>`<a href="#" data-y="${y}" role="tab" aria-selected="${y===evYear}">${Number(y)-1}/${y.slice(-2)} 财年</a>`).join('');
-    g('evTabs').querySelectorAll('a').forEach(a=>a.onclick=e=>{e.preventDefault();evYear=a.dataset.y;evDraw()});
-    const rows=data.years[evYear];
-    const rd=(evInfo&&evInfo.readings)||{},kwh=v=>Number(v).toFixed(1);
-    g('evTable').innerHTML='<thead><tr><th>月份</th><th class="money">白天 kWh</th><th class="money">夜间 kWh</th><th class="money">建议金额</th><th class="money">EV charge (NZD)</th></tr></thead><tbody>'+rows.map((r,i)=>[r,i]).reverse().map(([r,i])=>{
-      const h=rd[r.month],saved=r.ev??'',fill=saved===''&&h&&h.final;
-      return `<tr><td>${r.month}</td><td class="money">${h?kwh(h.dayKwh):''}</td><td class="money">${h?kwh(h.nightKwh):''}</td><td class="money">${h?h.amount+(h.final?'':'（本月至今）'):''}</td><td class="money"><input inputmode="decimal" data-i="${i}" value="${fill?h.amount:saved}" aria-label="${r.month} EV charge"></td></tr>`}).join('')+'</tbody>';
-    const pending=rows.filter(r=>(r.ev??'')===''&&rd[r.month]&&rd[r.month].final).map(r=>r.month);
-    if(evInfo){g('evRateDay').value=evInfo.rates.day;g('evRateNight').value=evInfo.rates.night}
-    g('evNote').textContent=evErr||(pending.length?pending.join('、')+' 已按 Home Assistant 电量填好建议金额，核对后点“填入表格”':'')
-  };
-  window.evDraw=evDraw;
-  g('evRateSave').onclick=async()=>{
-    try{const r=await fetch('/api/home-office/ev/rates',{method:'POST',headers:{'X-CSRF-Token':CSRF,'Content-Type':'application/json'},body:JSON.stringify({day:g('evRateDay').value.trim(),night:g('evRateNight').value.trim()})}),v=await r.json();if(!r.ok)throw Error(v.error||'保存失败');evInfo=v;evErr='';evDraw();g('evNote').textContent='单价已保存，建议金额已重算'}
-    catch(e){g('evNote').textContent=e.message}
-  };
-  g('evApply').onclick=()=>{
-    const rows=data&&data.years[evYear];if(!rows)return;let n=0;const upd=[];
-    for(const inp of g('evTable').querySelectorAll('input')){const v=inp.value.trim().replace(/,/g,'');if(v==='')continue;if(!/^\d+(\.\d{1,2})?$/.test(v)){g('evNote').textContent=rows[inp.dataset.i].month+' 金额格式不对';return}upd.push([rows[inp.dataset.i],v])}
-    for(const [r,v] of upd)if(String(r.ev??'')!==v){r.ev=v;n++}
-    g('hoYear').value=evYear;if(window.hoTabs)window.hoTabs();render();
-    if(!n){g('evNote').textContent='没有改动';return}
-    autoSave();location.hash='#home-report'
-  };
   window.hiShow=showPane;
 }
 })();

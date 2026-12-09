@@ -44,7 +44,7 @@ services:
       - type: bind
         source: /mnt/nas/onedrive/新西兰/A - 登陆后/公司相关/GST Return
         target: /nas-annual
-        read_only: true
+        read_only: false
         bind:
           create_host_path: false
     networks: [shop, payroll]

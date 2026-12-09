@@ -41,6 +41,16 @@ def public_list(d):
     return [{'id': c['id'], 'name': c['name'], 'created': c['created']} for c in d['credentials']]
 
 
+def _checked(fn, **kw):
+    """webauthn 的校验异常不是 ValueError，会变成笼统的 500；这里统一成看得懂的提示。"""
+    try:
+        return fn(**kw)
+    except ValueError:
+        raise
+    except Exception:
+        raise ValueError('指纹验证没有通过，请重试')
+
+
 def _take_challenge(session, kind):
     c = session.pop('wa_' + kind, None)
     if not c or time.time() - c['at'] > CHALLENGE_TTL:
@@ -62,7 +72,7 @@ def register_options(session, d):
 
 def register_verify(session, d, credential, name):
     rp_id, origin = rp()
-    v = verify_registration_response(credential=credential, expected_challenge=_take_challenge(session, 'reg'), expected_rp_id=rp_id, expected_origin=origin, require_user_verification=True)
+    v = _checked(verify_registration_response,credential=credential, expected_challenge=_take_challenge(session, 'reg'), expected_rp_id=rp_id, expected_origin=origin, require_user_verification=True)
     cid = bytes_to_base64url(v.credential_id)
     if any(c['id'] == cid for c in d['credentials']):
         raise ValueError('这个指纹已经登记过了')
@@ -88,7 +98,7 @@ def login_verify(session, d, credential):
     challenge = _take_challenge(session, 'auth')
     if not cred:
         raise ValueError('这个指纹没有登记')
-    v = verify_authentication_response(credential=credential, expected_challenge=challenge, expected_rp_id=rp_id, expected_origin=origin,
+    v = _checked(verify_authentication_response,credential=credential, expected_challenge=challenge, expected_rp_id=rp_id, expected_origin=origin,
                                        credential_public_key=base64url_to_bytes(cred['publicKey']), credential_current_sign_count=cred['signCount'], require_user_verification=True)
     cred['signCount'] = v.new_sign_count
     return d

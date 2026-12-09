@@ -6,4 +6,4 @@
 4. 涉及 pay run posting、IRD filing 或真实工资数据时，先在 Xero Demo Company 验证，再单独取得生产执行确认。
 5. 收工前更新 `STATUS.md` 的变更、验证、影响、下一步和阻塞，并释放租约。
 
-Accounting broker属于本项目；涉及GST消费者的变更另领GST租约。GET-only、原tenant/Payroll scopes及TokenStore刷新锁不能放宽；业务POST与授权/刷新协议POST严格区分。
+Accounting broker属于本项目；涉及GST消费者的变更另领GST租约。broker 读取只走白名单 GET；写入只限三个开票路径（/invoice-draft 建 ACCREC 草稿、/invoice-approve 批准销售草稿、/invoice-email 让 Xero 发邮件，用户授权），不得再增加。原tenant/Payroll scopes及TokenStore刷新锁不能放宽；业务写入与授权/刷新协议POST严格区分。

@@ -122,10 +122,18 @@ def suggest_terms(kind,text):
     from datetime import datetime
     if kind=='insurance':
         res={}
-        m=re.search(r'adjusted from \$([\d,]+\.\d{2}) to \$([\d,]+\.\d{2})',text,re.I)
-        if m:res['monthly']=m.group(2).replace(',','')
+        m=re.search(r'Total DD Monthly (?:instalment|premium)\s*\$([\d,]+\.\d{2})',text,re.I)   # 月扣款合计：新旧版变更函都有（新版年保单里 adjusted from 是全年保费，不能用）
+        if not m:m=re.search(r'monthly policy premium[^$]{0,60}adjusted from \$([\d,]+\.\d{2}) to \$([\d,]+\.\d{2})',text,re.I|re.S)
+        if m:res['monthly']=m.group(m.lastindex).replace(',','')
         m=re.search(r'upcoming\s+([A-Za-z]+)\s+(20\d{2})\s+deduction',text,re.I)
         if m and m.group(1).lower() in MONTHS:res['from']=f'{m.group(2)}-{MONTHS.index(m.group(1).lower())+1:02d}'
+        else:
+            m=re.search(r'effective from:?\s*(\d{2})/(\d{2})/(20\d{2})',text,re.I)   # 年保单生效日；每月 20 日扣款，21 日起生效的从下个月扣款起算
+            if m:
+                y,mo,dd=int(m.group(3)),int(m.group(2)),int(m.group(1))
+                if dd>20:mo+=1
+                if mo>12:y,mo=y+1,1
+                res['from']=f'{y}-{mo:02d}'
         if res.get('monthly'):res['source']='Aon 变更函：月保费调整为 '+res['monthly']
         return res
     lines=[' '.join(l.split()) for l in text.splitlines() if l.strip()];rows=[]

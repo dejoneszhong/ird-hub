@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>IRD · 工资与收入核账</title>
-<link rel="stylesheet" href="/static/style.css?v=20261111m">
+<link rel="stylesheet" href="/static/style.css?v=20261120b">
 <link rel="stylesheet" href="/static/payroll.css?v=20261112b">
 </head>
 <body>
@@ -73,7 +73,7 @@
 <details class="card">
 <summary>计算口径</summary>
 <p class="note">奶粉总收入 = 利润 + 成本；保健品相关收入 = 商品收入 − 钱芳扣减 + 代理运费。</p>
-<p class="note">钱芳扣减：仅 $7/kg 订单（含代买）；每单分别最低 1kg、向上进位到 0.1kg，再乘 $2.50 后相加；多张运单只算一次。奶粉成本读取损益表 Purchase - Milk Powder（权责发生制）；E2 运费仅纳入 code 220 的实际付款，取消/删除与非 NZD 交易不计。</p>
+<p class="note">钱芳扣减：按钱芳价收费的重量 ×（上家价 − 钱芳价）。奶粉成本读取损益表 Purchase - Milk Powder（权责发生制）；E2 运费仅纳入 code 220 的实际付款，取消/删除与非 NZD 交易不计。</p>
 <p class="note">奶粉利润：2026-11 起 = 麦子特产店奶粉单（MILK-）已收款订单的纽币实收 − 纽币成本，按创建月份（新西兰），取消单与未收款单不计；缺实收或成本时整月待补充，不猜。奶粉单不计入麦子商品收入。</p>
 <p class="note">本页只汇总收入，申报由会计完成。</p>
 </details>
@@ -83,7 +83,7 @@
 <section class="card">
 <div class="section-title"><h2>基础金额</h2><span class="title-actions"><span>均由系统自动读取</span><button id="copy">复制文本</button><button id="copyTable" class="secondary" disabled hidden>选中文本</button></span></div>
 <div id="worksheets"></div>
-<div class="actions calc-row"><span class="note">点“计算”才会重新读取麦子、Xero 和奶粉文件；算完再点上面的“复制文本”，把文字发给会计。</span><button id="calc" class="btn-issue" type="button">计算</button></div>
+<div class="actions calc-row"><span class="note">点“计算”才会重新读取麦子、Xero 和奶粉文件；算完点“复制文本”：复制给会计，并把数填进年度表。</span><button id="calc" class="btn-issue" type="button">计算</button></div>
 </section>
 </div>
 </div>
@@ -91,7 +91,7 @@
 <div id="tabHome" hidden>
 <div class="page-head"><div><h1>家庭办公室</h1><p class="page-sub" id="homeSub">按财年（4 月至次年 3 月）逐月记录</p></div></div>
 <div id="homeInput" hidden>
-<nav class="subtabs" id="hiTabs" role="tablist" aria-label="上传与填写"><a href="#" data-p="genesis" role="tab" aria-selected="true">电费</a><a href="#" data-p="rates" role="tab" aria-selected="false">地税</a><a href="#" data-p="insurance" role="tab" aria-selected="false">保险</a><a href="#" data-p="mortgage" role="tab" aria-selected="false">房贷</a><a href="#" data-p="ev" role="tab" aria-selected="false">EV charge</a></nav>
+<nav class="subtabs" id="hiTabs" role="tablist" aria-label="上传与填写"><a href="#" data-p="genesis" role="tab" aria-selected="true">电费</a><a href="#" data-p="rates" role="tab" aria-selected="false">地税</a><a href="#" data-p="insurance" role="tab" aria-selected="false">保险</a><a href="#" data-p="mortgage" role="tab" aria-selected="false">房贷</a></nav>
 <section class="bills" id="hiBody">
 <div class="hi-pane" data-pane="genesis"><div class="bill-zone" data-kind="genesis"><div class="bill-head"><strong>Genesis 电费账单</strong><a class="link" href="https://mail.google.com/mail/u/0/#search/from%3Anoreply%40billing.genesisenergy.co.nz" target="_blank" rel="noopener">打开账单邮件</a></div><div class="drop" tabindex="0" role="button" aria-label="上传 Genesis 电费账单 PDF">把下载好的 PDF 拖到这里，或点击选择</div><p class="drop-msg ov-warn" hidden></p><div class="bill-files"></div><input type="file" accept="application/pdf,.pdf" hidden></div></div>
 <div class="hi-pane" data-pane="rates" hidden><div class="bill-zone" data-kind="rates"><div class="bill-head"><strong>地税账单</strong><a class="link" href="https://mail.google.com/mail/u/0/#search/from%3Arates%40huttcity.govt.nz" target="_blank" rel="noopener">打开账单邮件</a></div><div class="drop" tabindex="0" role="button" aria-label="上传地税账单 PDF">把下载好的 PDF 拖到这里，或点击选择</div><p class="drop-msg ov-warn" hidden></p><div class="bill-files"></div><input type="file" accept="application/pdf,.pdf" hidden></div></div>
@@ -101,12 +101,6 @@
 <div class="hi-pane" data-pane="mortgage" hidden><div class="bill-zone" data-terms="mortgage"><div class="bill-head"><strong>房贷（Westpac，每两周还款）</strong><a class="link" href="https://mail.google.com/mail/u/0/#search/from%3Awestpac.co.nz" target="_blank" rel="noopener">打开 Westpac 邮件</a></div>
 <div class="fields"><label>每次还款：主贷款 <input id="tMorA" inputmode="decimal"></label><label>每次还款：另一部分 <input id="tMorB" inputmode="decimal"></label><label>最近一次还款日 <input type="date" id="tMorAnchor"></label><label>从该月起适用 <input type="month" id="tMorFrom"></label><label>主贷款固定至 <input type="date" id="tMorRecheckA"></label><label>另一部分固定至 <input type="date" id="tMorRecheckB"></label></div>
 <p class="note" id="tMorNote"></p><div class="terms-files"></div></div></div>
-<div class="hi-pane" data-pane="ev" hidden><div class="bill-zone" id="evZone"><div class="bill-head"><strong>EV charge（电动车充电）</strong><span class="note" id="evSource">电量由 Home Assistant 每天上报</span></div>
-<div class="fields"><label>白天单价 (c/kWh) <input id="evRateDay" inputmode="decimal"></label><label>夜间单价 (c/kWh) <input id="evRateNight" inputmode="decimal"></label><button id="evRateSave" type="button" class="secondary">保存单价</button></div>
-<p class="note">单价照 Genesis 账单上的 EV Low Day / EV Low Night 填（不含 GST）。建议金额 = (白天电量 × 白天单价 + 夜间电量 × 夜间单价) × 1.15。</p>
-<nav class="subtabs" id="evTabs" role="tablist" aria-label="财年"></nav>
-<div class="scroll"><table id="evTable"></table></div>
-<div class="actions"><button id="evApply" type="button">填入表格</button><span class="note" id="evNote" role="status" aria-live="polite"></span></div></div></div>
 <div class="hi-shared" id="hiTermsActions" hidden><div class="actions"><button id="termsSave" type="button">保存条款</button><span class="note" id="termsStatus" role="status" aria-live="polite"></span></div></div>
 <div id="billResult" hidden></div>
 </section>
@@ -119,7 +113,7 @@
 <button id="hoCopy" class="secondary" type="button" style="margin-left:auto">复制</button>
 </div>
 <div class="scroll home-scroll"><table id="hoTable"></table></div>
-<p class="note">NZD。空白＝未录入，0 有效；年份以结束年命名（2026＝2025/26）；EV charge 自 2025/26 起单列，电费不含充电。</p>
+<p class="note">NZD。空白＝未录入，0 有效；年份以结束年命名（2026＝2025/26）。</p>
 </section>
 </div>
 </div>
@@ -195,19 +189,10 @@
 <div class="actions"><button id="invXeroContacts" class="secondary" type="button">从 Xero 下载联系人</button><span class="note" id="invContactsMsg" role="status" aria-live="polite"></span></div>
 </section>
 <section class="card" id="xeroDetails">
-<div class="section-title"><h2>{{ 'Xero 共用只读连接' if shared_xero else 'Xero 独立只读连接' }}</h2></div>
+<div class="section-title"><h2>Xero 连接</h2></div>
 <p id="xeroStatus">尚未连接</p>
-<p class="note">{% if shared_xero %}共用工资 App 的 Accounting 只读授权，公司固定为原工资公司。{% else %}在 Xero Developer 创建独立 OAuth App，回调地址：<code>{{ redirect_uri }}</code>。{% endif %}</p>
-<form id="xeroForm">
-<label>Client ID <input id="clientId" autocomplete="off" required></label>
-<label>Client Secret <input id="clientSecret" type="password" autocomplete="new-password" required></label>
-<button>保存配置</button>
-</form>
-<div class="mapping"><a href="/xero/connect" class="button secondary">前往 Xero 授权</a></div>
-<div class="mapping">
-<label>授权公司 <select id="company"></select></label>
-<button id="chooseCompany" class="secondary">确认公司</button>
-</div>
+<p class="note">共用工资 App（PN64 Payroll Helper），公司固定为工资公司。重新授权时保留工资和 Accounting 只读权限，并勾选创建发票权限。</p>
+<div class="mapping"><a href="/xero/connect" class="button secondary">授权</a></div>
 <fieldset id="types">
 <legend>代理运费纳入类型（仅科目 code 220）</legend>
 <label><input type="checkbox" value="ACCPAYPAYMENT"> 付供应商账单</label>
@@ -222,15 +207,15 @@
 </main>
 </div>
 <script>const CSRF={{ csrf|tojson }};</script>
-<script src="/static/app.js?v=20261112-gst9"></script>
+<script src="/static/app.js?v=20261210a"></script>
 <script src="/static/overview.js?v=20261110l"></script>
 <script src="/static/payroll.js?v=20261112d"></script>
-<script src="/static/home.js?v=20261113a"></script>
+<script src="/static/home.js?v=20261207a"></script>
 <script src="/static/expr.js?v=20261111b"></script>
-<script src="/static/schedule.js?v=20261115a"></script>
-<script src="/static/invoice.js?v=20261116a"></script>
+<script src="/static/schedule.js?v=20261120a"></script>
+<script src="/static/invoice.js?v=20261120c"></script>
 <script src="/static/terms.js?v=20261112b"></script>
-<script src="/static/history.js?v=20261115b"></script>
+<script src="/static/history.js?v=20261207a"></script>
 <script src="/static/webauthn.js?v=20261110a"></script>
 <script src="/static/passkey.js?v=20261110a"></script>
 </body>

@@ -24,6 +24,26 @@ async function body(req:IncomingMessage,limit=4096):Promise<Record<string,unknow
   const v=JSON.parse(raw);if(!v||typeof v!=='object'||Array.isArray(v))throw Error('BODY_INVALID');return v;
 }
 async function client(state?:string):Promise<XeroClient>{return new XeroClient({clientId,clientSecret:await readSecretFile(secretPath),redirectUris:[redirectUri],scopes:SCOPES,...(state?{state}:{}),httpTimeout:20_000});}
+type Tokens=Awaited<ReturnType<TokenStore['read']>>;
+/** 在共用刷新锁内：检查授权范围，快过期就先刷新，再执行 fn。所有 Xero 调用都走这里，避免各路径各写一份刷新逻辑。 */
+async function withTokens(res:ServerResponse,need:'read'|'write',fn:(tokens:Tokens)=>Promise<void>):Promise<void>{
+  await store.withLock(async()=>{
+    let tokens=await store.read();
+    if(need==='write'?!hasInvoiceWrite(tokens.scope):!hasAccounting(tokens.scope)){send(res,409,{error:need==='write'?'INVOICE_WRITE_AUTHORIZATION_REQUIRED':'ACCOUNTING_AUTHORIZATION_REQUIRED'});return;}
+    if(Number(tokens.expires_at)<Date.now()/1000+60){
+      const c=await client();c.setTokenSet(tokens);await c.initialize();tokens=await c.refreshToken();await store.write(tokens);
+    }
+    await fn(tokens);
+  });
+}
+/** Xero 校验错误：最多 5 条、每条 200 字；没有校验错误时取顶层 Message。 */
+function xeroMessages(parsed:any):string[]{
+  const messages:string[]=[];
+  for(const el of (parsed?.Elements??[]))for(const v of (el?.ValidationErrors??[]))if(typeof v?.Message==='string'&&messages.length<5)messages.push(v.Message.slice(0,200));
+  if(!messages.length&&typeof parsed?.Message==='string')messages.push(parsed.Message.slice(0,200));
+  return messages;
+}
+const failStatus=(status:number)=>status===429?429:(status===400?422:502);
 async function handle(req:IncomingMessage,res:ServerResponse):Promise<void>{
   const url=new URL(req.url??'/','http://broker');
   if(req.method==='GET'&&url.pathname==='/healthz'){send(res,200,{ok:true});return;}
@@ -52,7 +72,7 @@ async function handle(req:IncomingMessage,res:ServerResponse):Promise<void>{
       if(!matched)throw Error('EXPECTED_COMPANY_NOT_AUTHORIZED');
       // Preserve the existing payroll token until full scope and tenant validation succeeds.
       const previous=await store.read();
-      await new TokenStore(join(dirname(tokenPath),'before-gst-'+Date.now()+'.json')).write(previous);
+      await new TokenStore(join(dirname(tokenPath),'before-gst.json')).write(previous);  // 只留最近一次的回滚副本，不累积
       await store.write(tokens);
       return matched.tenantName;
     });send(res,200,{ok:true,tenantId,tenantName});return;
@@ -60,20 +80,11 @@ async function handle(req:IncomingMessage,res:ServerResponse):Promise<void>{
   if(url.pathname==='/invoice-draft'){
     let draft:ReturnType<typeof buildInvoiceDraft>;
     try{draft=buildInvoiceDraft(data);}catch{send(res,400,{error:'DRAFT_INVALID'});return;}
-    await store.withLock(async()=>{
-      let tokens=await store.read();
-      if(!hasInvoiceWrite(tokens.scope)){send(res,409,{error:'INVOICE_WRITE_AUTHORIZATION_REQUIRED'});return;}
-      if(Number(tokens.expires_at)<Date.now()/1000+60){
-        const c=await client();c.setTokenSet(tokens);await c.initialize();tokens=await c.refreshToken();await store.write(tokens);
-      }
+    await withTokens(res,'write',async tokens=>{
       // 写入路径一：PUT 只会新建（InvoiceNumber 重复时 Xero 拒绝），Status 固定 DRAFT。
       const response=await fetch('https://api.xero.com/api.xro/2.0/Invoices',{method:'PUT',headers:{Authorization:'Bearer '+tokens.access_token,'xero-tenant-id':tenantId,Accept:'application/json','Content-Type':'application/json','Idempotency-Key':draft.idempotencyKey},body:JSON.stringify(draft.payload),signal:AbortSignal.timeout(25_000),redirect:'error'});
       const raw=await response.text();let parsed:any={};try{parsed=JSON.parse(raw);}catch{}
-      if(!response.ok){
-        const messages:string[]=[];
-        for(const el of (parsed?.Elements??[]))for(const v of (el?.ValidationErrors??[]))if(typeof v?.Message==='string'&&messages.length<5)messages.push(v.Message.slice(0,200));
-        send(res,response.status===429?429:(response.status===400?422:502),{error:'XERO_WRITE_FAILED',upstreamStatus:response.status,messages});return;
-      }
+      if(!response.ok){send(res,failStatus(response.status),{error:'XERO_WRITE_FAILED',upstreamStatus:response.status,messages:xeroMessages(parsed)});return;}
       const inv=parsed?.Invoices?.[0];
       if(!inv||typeof inv.InvoiceID!=='string'||inv.Status!=='DRAFT'){send(res,502,{error:'XERO_WRITE_UNEXPECTED'});return;}
       send(res,200,{ok:true,invoiceId:inv.InvoiceID,invoiceNumber:String(inv.InvoiceNumber??''),status:inv.Status,total:inv.Total,contactId:String(inv.Contact?.ContactID??'')});
@@ -82,12 +93,7 @@ async function handle(req:IncomingMessage,res:ServerResponse):Promise<void>{
   if(url.pathname==='/invoice-approve'){
     if(typeof data.invoiceId!=='string'||!INVOICE_ID.test(data.invoiceId)||Object.keys(data).length!==1){send(res,400,{error:'APPROVE_INVALID'});return;}
     const invoiceId=data.invoiceId;
-    await store.withLock(async()=>{
-      let tokens=await store.read();
-      if(!hasInvoiceWrite(tokens.scope)){send(res,409,{error:'INVOICE_WRITE_AUTHORIZATION_REQUIRED'});return;}
-      if(Number(tokens.expires_at)<Date.now()/1000+60){
-        const c=await client();c.setTokenSet(tokens);await c.initialize();tokens=await c.refreshToken();await store.write(tokens);
-      }
+    await withTokens(res,'write',async tokens=>{
       const headers={Authorization:'Bearer '+tokens.access_token,'xero-tenant-id':tenantId,Accept:'application/json'};
       // 写入路径二：只批准“销售发票草稿”——先读一次确认类型和状态，不碰已批准/已付款/采购账单。
       const check=await fetch('https://api.xero.com/api.xro/2.0/Invoices/'+invoiceId,{method:'GET',headers,signal:AbortSignal.timeout(25_000),redirect:'error'});
@@ -96,11 +102,7 @@ async function handle(req:IncomingMessage,res:ServerResponse):Promise<void>{
       if(!current||current.Type!=='ACCREC'||current.Status!=='DRAFT'){send(res,409,{error:'NOT_A_SALES_DRAFT'});return;}
       const response=await fetch('https://api.xero.com/api.xro/2.0/Invoices/'+invoiceId,{method:'POST',headers:{...headers,'Content-Type':'application/json'},body:JSON.stringify({Invoices:[{InvoiceID:invoiceId,Status:'AUTHORISED'}]}),signal:AbortSignal.timeout(25_000),redirect:'error'});
       const raw=await response.text();let parsed:any={};try{parsed=JSON.parse(raw);}catch{}
-      if(!response.ok){
-        const messages:string[]=[];
-        for(const el of (parsed?.Elements??[]))for(const v of (el?.ValidationErrors??[]))if(typeof v?.Message==='string'&&messages.length<5)messages.push(v.Message.slice(0,200));
-        send(res,response.status===429?429:(response.status===400?422:502),{error:'XERO_APPROVE_FAILED',upstreamStatus:response.status,messages});return;
-      }
+      if(!response.ok){send(res,failStatus(response.status),{error:'XERO_APPROVE_FAILED',upstreamStatus:response.status,messages:xeroMessages(parsed)});return;}
       const status=parsed?.Invoices?.[0]?.Status;
       if(status!=='AUTHORISED'){send(res,502,{error:'XERO_APPROVE_UNEXPECTED',status:String(status??'')});return;}
       send(res,200,{ok:true,status});
@@ -109,28 +111,16 @@ async function handle(req:IncomingMessage,res:ServerResponse):Promise<void>{
   if(url.pathname==='/invoice-email'){
     if(typeof data.invoiceId!=='string'||!INVOICE_ID.test(data.invoiceId)||Object.keys(data).length!==1){send(res,400,{error:'EMAIL_INVALID'});return;}
     const invoiceId=data.invoiceId;
-    await store.withLock(async()=>{
-      let tokens=await store.read();
-      if(!hasInvoiceWrite(tokens.scope)){send(res,409,{error:'INVOICE_WRITE_AUTHORIZATION_REQUIRED'});return;}
-      if(Number(tokens.expires_at)<Date.now()/1000+60){
-        const c=await client();c.setTokenSet(tokens);await c.initialize();tokens=await c.refreshToken();await store.write(tokens);
-      }
+    await withTokens(res,'write',async tokens=>{
       // 写入路径二：让 Xero 把已批准的发票用你在 Xero 里设置的邮件模板发给联系人。
       const response=await fetch('https://api.xero.com/api.xro/2.0/Invoices/'+invoiceId+'/Email',{method:'POST',headers:{Authorization:'Bearer '+tokens.access_token,'xero-tenant-id':tenantId,Accept:'application/json','Content-Type':'application/json'},body:'{}',signal:AbortSignal.timeout(25_000),redirect:'error'});
       if(response.status===204||response.ok){send(res,200,{ok:true});return;}
       const raw=await response.text();let parsed:any={};try{parsed=JSON.parse(raw);}catch{}
-      const messages:string[]=[];for(const el of (parsed?.Elements??[]))for(const v of (el?.ValidationErrors??[]))if(typeof v?.Message==='string'&&messages.length<5)messages.push(v.Message.slice(0,200));
-      if(typeof parsed?.Message==='string'&&!messages.length)messages.push(parsed.Message.slice(0,200));
-      send(res,response.status===429?429:(response.status===400?422:502),{error:'XERO_EMAIL_FAILED',upstreamStatus:response.status,messages});
+      send(res,failStatus(response.status),{error:'XERO_EMAIL_FAILED',upstreamStatus:response.status,messages:xeroMessages(parsed)});
     });return;
   }
   validRead(data.path,data.params);
-  await store.withLock(async()=>{
-    let tokens=await store.read();
-    if(!hasAccounting(tokens.scope)){send(res,409,{error:'ACCOUNTING_AUTHORIZATION_REQUIRED'});return;}
-    if(Number(tokens.expires_at)<Date.now()/1000+60){
-      const c=await client();c.setTokenSet(tokens);await c.initialize();tokens=await c.refreshToken();await store.write(tokens);
-    }
+  await withTokens(res,'read',async tokens=>{
     const upstream=new URL('https://api.xero.com/api.xro/2.0/'+data.path);
     for(const [k,v] of Object.entries(data.params as Record<string,unknown>))upstream.searchParams.set(k,String(v));
     const response=await fetch(upstream,{method:'GET',headers:{Authorization:'Bearer '+tokens.access_token,'xero-tenant-id':tenantId,Accept:'application/json'},signal:AbortSignal.timeout(25_000),redirect:'error'});
@@ -139,4 +129,9 @@ async function handle(req:IncomingMessage,res:ServerResponse):Promise<void>{
     send(res,200,JSON.parse(text));
   });
 }
-createServer((req,res)=>{handle(req,res).catch(()=>{if(!res.headersSent)send(res,502,{error:'BROKER_REQUEST_FAILED'});else res.end();});}).listen(8093,'0.0.0.0',()=>console.log('GST Accounting read broker listening; shared token lock enabled'));
+const INPUT_ERRORS=new Set(['BODY_TOO_LARGE','BODY_INVALID','SESSION_INVALID','CALLBACK_INVALID','READ_PATH_DENIED','READ_PARAMS_INVALID']);
+createServer((req,res)=>{handle(req,res).catch((e:unknown)=>{
+  const code=e instanceof SyntaxError?'BODY_INVALID':e instanceof Error?e.message:'';
+  if(res.headersSent){res.end();return;}
+  if(INPUT_ERRORS.has(code))send(res,400,{error:code});else send(res,502,{error:'BROKER_REQUEST_FAILED'});
+});}).listen(8093,'0.0.0.0',()=>console.log('GST Accounting broker listening (GET whitelist + invoice draft/approve/email); shared token lock enabled'));

@@ -19,7 +19,7 @@ test('shared broker denies untrusted calls and missing grant without changing pa
   const headers={'Authorization':'Bearer '+key,'Content-Type':'application/json'};
   r=await fetch('http://127.0.0.1:8093/status',{headers});assert.equal(r.status,200);const status=await r.json() as Record<string,unknown>;assert.equal(status.authorized,false);assert.equal('access_token' in status,false);assert.equal('refresh_token' in status,false);
   r=await fetch('http://127.0.0.1:8093/read',{method:'POST',headers,body:JSON.stringify({path:'Contacts',params:{}})});assert.equal(r.status,409);
-  r=await fetch('http://127.0.0.1:8093/read',{method:'POST',headers,body:JSON.stringify({path:'Payroll/PayRuns',params:{}})});assert.equal(r.status,502);
+  r=await fetch('http://127.0.0.1:8093/read',{method:'POST',headers,body:JSON.stringify({path:'Payroll/PayRuns',params:{}})});assert.equal(r.status,400);  // 白名单外路径是请求错误，不再报成 502
   r=await fetch('http://127.0.0.1:8093/invoice-draft',{method:'POST',headers,body:JSON.stringify({contactId:'bad'})});assert.equal(r.status,400);
   r=await fetch('http://127.0.0.1:8093/invoice-draft',{method:'POST',headers,body:JSON.stringify({contactId:'ce710cd5-faba-4f8a-9546-a8be4b33c668',number:'INV-1',date:'2026-11-10',idempotencyKey:'abcdefghijklmnop0123',lines:[{description:'x',quantity:1,unitAmount:1,gst:true}]})});assert.equal(r.status,409);
   r=await fetch('http://127.0.0.1:8093/invoice-draft',{method:'GET',headers});assert.equal(r.status,405);

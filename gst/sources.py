@@ -29,7 +29,8 @@ def shop(month):
     with psycopg.connect(host=os.environ.get('SHOP_DB_HOST','shop-db'),dbname='shop',user=os.environ.get('SHOP_DB_USER','postgres'),password=os.environ['SHOP_DB_PASSWORD'],connect_timeout=8,options='-c default_transaction_read_only=on -c statement_timeout=15000') as conn:
         conn.execute('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY')
         rows=[r[0] for r in conn.execute(sql,(first,end)).fetchall()]
-    return order_figures(rows)
+        setting=conn.execute('SELECT value FROM "SiteSetting" WHERE key=%s',('qianfang-shipping-rate',)).fetchone()
+    return order_figures(rows,json.loads(setting[0]) if setting else None)
 
 def sync_nas():
     directory=os.environ.get('MILK_NAS_DIR')
@@ -54,24 +55,12 @@ def sync_nas():
         except Exception:raise ValueError('NAS Excel 格式无效，本次不使用旧文件自动值')
         archive=DATA/'milk-archive';archive.mkdir(exist_ok=True)
         version=archive/(digest+'.xlsx');version.write_bytes(raw);version.chmod(0o600)
-        p=DATA/'milk.xlsx';tmp=DATA/'milk-nas.tmp';tmp.write_bytes(raw);tmp.chmod(0o600);tmp.replace(p)
-        save('milk-mappings.json',{})
+        p=DATA/'milk.xlsx';maps=read('milk-mappings.json',{})
+        # 已确认月份：新文件里这些格子的值和旧文件一样才保留（发货记录是追加写的，旧格子通常不变）；变了就作废，不猜。
+        old={m:_cells_total(p,v['cells']) for m,v in maps.items()} if p.exists() else {}
+        tmp=DATA/'milk-nas.tmp';tmp.write_bytes(raw);tmp.chmod(0o600);tmp.replace(p)
+        save('milk-mappings.json',{m:v for m,v in maps.items() if old.get(m) is not None and old[m]==_cells_total(p,v['cells'])})
         save('milk-file.json',{'name':source.name,'source':'NAS OneDrive','sourceUpdatedAt':datetime.fromtimestamp(after.st_mtime,timezone.utc).isoformat(),'uploadedAt':datetime.now(timezone.utc).isoformat(),'sha256':digest,'financialYear':'2026-04 / 2027-03'})
-
-def workbook_preview():
-    sync_nas()
-    p=DATA/'milk.xlsx'
-    if not p.exists():return {'file':None,'cells':[],'mappings':read('milk-mappings.json',{})}
-    formulas=load_workbook(p,data_only=False,read_only=True); values=load_workbook(p,data_only=True,read_only=True)
-    if len(formulas.sheetnames)!=1:raise ValueError('请上传只有一个工作表的奶粉文件')
-    ws=formulas.active;vs=values.active;cells=[]
-    if ws.max_row>20000:raise ValueError('工作表超过 20000 行')
-    for row in ws.iter_rows(min_col=1,max_col=1):
-        c=row[0]
-        if c.value is None:continue
-        cells.append({'cell':c.coordinate,'value':str(c.value),'cached':str(vs[c.coordinate].value) if vs[c.coordinate].value is not None else None,'isNumber':isinstance(c.value,(int,float)) or c.data_type=='f'})
-    formulas.close();values.close()
-    return {'file':read('milk-file.json',{}),'cells':cells,'mappings':read('milk-mappings.json',{})}
 
 def milk_shop(month):
     import psycopg
@@ -91,113 +80,106 @@ def milk(month):
     if month>=SHOP_MILK_FROM:return milk_shop(month)
     sync_nas()
     p=DATA/'milk.xlsx';mapping=read('milk-mappings.json',{}).get(month)
-    if not p.exists() or not mapping:raise ValueError('NAS 奶粉发货记录里没有该月份已确认的利润单元格（现有确认：2026-08、2026-09）；11 月起改读特产店')
-    formulas=load_workbook(p,data_only=False,read_only=True);values=load_workbook(p,data_only=True,read_only=True)
-    total=D(0);selected=set(mapping['cells'])
+    if not p.exists() or not mapping:raise ValueError('NAS 奶粉发货记录里没有该月份已确认的利润单元格（现有确认：'+('、'.join(sorted(read('milk-mappings.json',{}))) or '无')+'）；'+SHOP_MILK_FROM+' 起改读特产店')
+    selected=set(mapping['cells'])
     if len(selected)!=len(mapping['cells']) or not selected:raise ValueError('单元格为空或重复')
     other={c for m,v in read('milk-mappings.json',{}).items() if m!=month for c in v['cells']}
     if selected&other:raise ValueError('利润单元格已归属其他月份，不能重复计入')
+    return money(_cells_total(p,mapping['cells'],strict=True))
+
+def _cells_total(p,cells,strict=False):
+    """奶粉文件里一组 A 列单元格的合计。strict=False 时读不出返回 None（只用于比较新旧文件）。"""
+    try:
+        formulas=load_workbook(p,data_only=False,read_only=True);values=load_workbook(p,data_only=True,read_only=True)
+    except Exception:
+        if strict:raise ValueError('奶粉文件无法读取')
+        return None
+    try:return _sum_cells(formulas,values,set(cells))
+    except ValueError:
+        if strict:raise
+        return None
+    finally:formulas.close();values.close()
+
+def _sum_cells(formulas,values,selected):
+    total=D(0)
     for ref in selected:
         if not re.fullmatch(r'A[1-9][0-9]{0,4}',ref):raise ValueError('请选择明确的 A 列单元格')
         f=formulas.active[ref];v=values.active[ref].value
         if f.data_type=='f':
             # Conservative: do not combine formula totals and detail rows, including ranges/indirect references.
             if len(selected)>1:raise ValueError('含公式时只能选择一个已缓存的汇总单元格，避免重复累计')
-        if isinstance(v,bool) or not isinstance(v,(int,float)):raise ValueError(ref+' 缺少数字或公式缓存；请在 Excel 重新计算并保存，或使用手动值')
+        if isinstance(v,bool) or not isinstance(v,(int,float)):raise ValueError(ref+' 缺少数字或公式缓存；请在 Excel 重新计算并保存，否则该月无法自动取数')
         total+=number(v)
-    formulas.close();values.close()
-    return money(total)
+    return total
 
-SCOPES='openid offline_access accounting.contacts.read accounting.invoices.read accounting.payments.read accounting.banktransactions.read accounting.reports.profitandloss.read'
 SESSION=requests.Session()
 
-def shared_xero():return bool(os.environ.get('XERO_BROKER_URL'))
+def _broker_post(path,payload):
+    """向共用 broker 发 POST（broker 地址与密钥只在这里读）。网络中断抛 requests.RequestException，由调用方决定怎么说明。"""
+    url=os.environ.get('XERO_BROKER_URL')
+    if not url:raise ValueError('共用 Xero broker 未配置（XERO_BROKER_URL）')
+    key=(DATA/'gst-broker-key').read_text().strip()
+    return SESSION.post(url.rstrip('/')+path,json=payload,headers={'Authorization':'Bearer '+key,'Accept':'application/json'},timeout=75)
+
+def _messages(r,fallback):
+    try:j=r.json()
+    except Exception:j={}
+    return j,'；'.join(str(m) for m in (j.get('messages') or [fallback]))
 
 def broker_call(path, payload=None):
-    url=os.environ['XERO_BROKER_URL'].rstrip('/')+path
-    key=(DATA/'gst-broker-key').read_text().strip()
-    headers={'Authorization':'Bearer '+key,'Accept':'application/json'}
-    r=SESSION.get(url,headers=headers,timeout=75) if payload is None else SESSION.post(url,json=payload,headers=headers,timeout=75)
+    if payload is None:
+        url=os.environ.get('XERO_BROKER_URL')
+        if not url:raise ValueError('共用 Xero broker 未配置（XERO_BROKER_URL）')
+        r=SESSION.get(url.rstrip('/')+path,headers={'Authorization':'Bearer '+(DATA/'gst-broker-key').read_text().strip(),'Accept':'application/json'},timeout=75)
+    else:r=_broker_post(path,payload)
     if not r.ok:
         if r.status_code==409:raise ValueError('请通过共用工资 App 增加 Accounting 只读授权')
         if r.status_code==429:raise ValueError('Xero 请求频率受限，请稍后重新读取；本次自动值未使用旧值')
         raise ValueError('共用 Xero 只读请求失败（HTTP '+str(r.status_code)+'）；请稍后重试，本次未使用旧自动值')
     return r.json()
 
+NO_WRITE='还没有开票权限：请到“设置 → Xero 连接”重新授权一次'
+
 def broker_draft(payload):
     """向共用 broker 提交“创建 Xero 草稿发票”。broker 只会建 DRAFT；这里把失败原因翻成能直接看懂的话。"""
-    url=os.environ['XERO_BROKER_URL'].rstrip('/')+'/invoice-draft'
-    key=(DATA/'gst-broker-key').read_text().strip()
-    try:r=SESSION.post(url,json=payload,headers={'Authorization':'Bearer '+key,'Accept':'application/json'},timeout=75)
+    try:r=_broker_post('/invoice-draft',payload)
     except requests.RequestException:raise ValueError('请求 Xero 超时或中断，发票可能已经创建：请先到 Xero 里确认；同样内容再点一次开票是安全的，不会重复创建')
     if r.ok:return r.json()
-    try:j=r.json()
-    except Exception:j={}
-    if r.status_code==409:raise ValueError('还没有开票权限：请到“设置 → Xero 连接”重新授权一次')
+    _,msg=_messages(r,'请检查内容')
+    if r.status_code==409:raise ValueError(NO_WRITE)
     if r.status_code==429:raise ValueError('Xero 请求频率受限，请稍后再试；这张发票没有创建')
-    if r.status_code==422:raise ValueError('Xero 没有接受这张发票：'+'；'.join(str(m) for m in (j.get('messages') or ['请检查内容'])))
+    if r.status_code==422:raise ValueError('Xero 没有接受这张发票：'+msg)
     if r.status_code==400:raise ValueError('发票内容不符合要求，没有发送到 Xero')
     raise ValueError('Xero 暂时没有正常响应（HTTP '+str(r.status_code)+'）。这张发票可能没有创建，请先到 Xero 里确认；同样内容再点一次是安全的，不会重复创建')
 
 def broker_approve(invoice_id):
     """批准 Xero 里的一张销售发票草稿（broker 会先确认它确实是销售草稿）。"""
-    url=os.environ['XERO_BROKER_URL'].rstrip('/')+'/invoice-approve'
-    key=(DATA/'gst-broker-key').read_text().strip()
-    try:r=SESSION.post(url,json={'invoiceId':invoice_id},headers={'Authorization':'Bearer '+key,'Accept':'application/json'},timeout=75)
+    try:r=_broker_post('/invoice-approve',{'invoiceId':invoice_id})
     except requests.RequestException:raise ValueError('请求 Xero 超时或中断，批准结果不确定：请先到 Xero 里看这张发票有没有被批准')
     if r.ok:return True
-    try:j=r.json()
-    except Exception:j={}
-    if r.status_code==409:raise ValueError('这张发票在 Xero 里已经不是草稿了，没有再批准' if j.get('error')=='NOT_A_SALES_DRAFT' else '还没有开票权限：请到“设置 → Xero 连接”重新授权一次')
+    j,msg=_messages(r,'请到 Xero 里检查')
+    if r.status_code==409:raise ValueError('这张发票在 Xero 里已经不是草稿了，没有再批准' if j.get('error')=='NOT_A_SALES_DRAFT' else NO_WRITE)
     if r.status_code==429:raise ValueError('Xero 请求频率受限，批准没有成功')
-    if r.status_code==422:raise ValueError('Xero 没有批准这张发票：'+'；'.join(str(m) for m in (j.get('messages') or ['请到 Xero 里检查'])))
+    if r.status_code==422:raise ValueError('Xero 没有批准这张发票：'+msg)
     raise ValueError('Xero 批准没有成功（HTTP '+str(r.status_code)+'）')
 
 def broker_email(invoice_id):
     """让 Xero 把已批准的发票用 Xero 里的邮件模板发给联系人。"""
-    url=os.environ['XERO_BROKER_URL'].rstrip('/')+'/invoice-email'
-    key=(DATA/'gst-broker-key').read_text().strip()
-    try:r=SESSION.post(url,json={'invoiceId':invoice_id},headers={'Authorization':'Bearer '+key,'Accept':'application/json'},timeout=75)
+    try:r=_broker_post('/invoice-email',{'invoiceId':invoice_id})
     except requests.RequestException:raise ValueError('请求 Xero 超时或中断，邮件可能已经发出：请先在 Xero 的发票历史里确认，再决定是否手动发送，避免客户收到两封')
     if r.ok:return True
-    try:j=r.json()
-    except Exception:j={}
-    if r.status_code==409:raise ValueError('还没有开票权限：请到“设置 → Xero 连接”重新授权一次')
-    if r.status_code==422:raise ValueError('Xero 没能发送邮件：'+'；'.join(str(m) for m in (j.get('messages') or ['请检查联系人邮箱'])))
+    _,msg=_messages(r,'请检查联系人邮箱')
+    if r.status_code==409:raise ValueError(NO_WRITE)
+    if r.status_code==422:raise ValueError('Xero 没能发送邮件：'+msg)
     raise ValueError('Xero 邮件发送没有成功（HTTP '+str(r.status_code)+'）')
 
 def broker_status():
     try:return broker_call('/status')
     except Exception:return {'shared':True,'authorized':False,'error':'共用 Xero 服务暂不可用'}
 
-def xero_config():
-    c=read('xero-config.json',{})
-    if not c:raise ValueError('Xero 独立只读授权尚未配置')
-    return c
-
-def token_request(payload):
-    c=xero_config()
-    r=SESSION.post('https://identity.xero.com/connect/token',data=payload,auth=(c['clientId'],c['clientSecret']),timeout=25)
-    if not r.ok:raise ValueError('Xero 授权或刷新失败，请重新授权（未读取业务数据）')
-    t=r.json();t['expiresAt']=time.time()+t['expires_in'];save('xero-token.json',t);return t
-
-def xero_get(path,params=None,connections=False):
-    if shared_xero():
-        if connections:raise ValueError('共用连接使用工资助手已确认的公司，无需重新选择公司')
-        return broker_call('/read',{'path':path,'params':params or {}})
-    with LOCK:
-        t=read('xero-token.json',{})
-        if not t:raise ValueError('Xero 尚未授权')
-        if t['expiresAt']<time.time()+60:t=token_request({'grant_type':'refresh_token','refresh_token':t['refresh_token']})
-        headers={'Authorization':'Bearer '+t['access_token'],'Accept':'application/json'}
-        if not connections:
-            tenant=read('xero-tenant.json',{}).get('tenantId')
-            if not tenant:raise ValueError('请先选择 Xero 公司')
-            headers['xero-tenant-id']=tenant
-        url='https://api.xero.com/connections' if connections else 'https://api.xero.com/api.xro/2.0/'+path
-        r=SESSION.get(url,params=params,headers=headers,timeout=25)
-        if not r.ok:raise ValueError(f'Xero 只读请求失败 HTTP {r.status_code}；请检查授权范围或稍后重试')
-        return r.json()
+def xero_get(path,params=None):
+    """Xero 只读请求：一律经共用 broker（GST 不持有 Xero token）。"""
+    return broker_call('/read',{'path':path,'params':params or {}})
 
 def paged(path,key,where=None):
     result=[]

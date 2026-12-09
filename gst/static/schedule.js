@@ -44,5 +44,6 @@ window.spGet=id=>{
   if(!m||+m[1]>23||+m[2]>59)throw Error('定时发送的时间不对：请手动输入 24 小时制，如 09:30（新西兰时间）');
   return `${d}T${pad(+m[1])}:${m[2]}`;
 };
+window.spSet=(id,v)=>{const r=el(id),m=/^(\d{4}-\d{2}-\d{2})T(\d{2}:\d{2})$/.exec(v||'');r.querySelector('.sp-date').value=m?m[1]:'';r.querySelector('.sp-time').value=m?m[2]:'';r.querySelector('.sp-pop').hidden=true};
 window.spClear=id=>{const r=el(id);r.querySelector('.sp-date').value='';r.querySelector('.sp-time').value='';r.querySelector('.sp-pop').hidden=true};
 })();

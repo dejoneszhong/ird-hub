@@ -294,6 +294,7 @@ h1{font-size:24px}
 .inv-totals{column-gap:0}.inv-totals dd{padding-left:28px}
 
 .inv-actions{display:flex;justify-content:space-between;align-items:center;gap:12px 20px;flex-wrap:wrap}
+#invStatus.inv-bad{color:var(--bad);font-size:14px;font-weight:600}
 .inv-msg{display:flex;align-items:center;gap:12px;flex-wrap:wrap;min-width:0;flex:1 1 320px}
 .inv-btns{display:flex;gap:12px;margin-left:auto}
 #hxLocal,#hxSent{table-layout:fixed;width:100%;min-width:1180px}
@@ -380,3 +381,13 @@ button.btn-issue:focus-visible{outline:3px solid var(--focus);outline-offset:3px
 .sp-day{min-height:32px;padding:0;border-radius:6px;background:transparent;color:var(--ink);font-weight:400;border:1px solid transparent}
 .sp-day:hover{background:var(--quiet)}.sp-day.today{border-color:var(--line-strong)}.sp-day.on{background:var(--accent);color:var(--on-accent);font-weight:600}
 .sp-pop[hidden]{display:none}
+
+.flow-dialog{position:fixed;inset:0;z-index:50;display:flex;align-items:center;justify-content:center;background:rgba(0,0,0,.4);padding:16px}
+.flow-box{width:min(420px,100%);background:var(--ground);color:var(--ink);border-radius:4px;padding:20px;box-shadow:0 8px 30px rgba(0,0,0,.3)}
+.flow-steps{list-style:none;margin:0 0 12px;padding:0}.flow-steps li{display:flex;align-items:center;gap:10px;padding:4px 0}
+.flow-steps li[data-state=wait]{opacity:.5}.flow-steps li[data-state=fail]{color:#b3261e}
+.flow-mark{display:inline-block;width:16px;height:16px;text-align:center;line-height:16px}
+.flow-steps li[data-state=busy] .flow-mark{border:2px solid currentColor;border-top-color:transparent;border-radius:50%;animation:flow-spin .8s linear infinite}
+@keyframes flow-spin{to{transform:rotate(360deg)}}
+.flow-msg p{margin:4px 0;font-size:14px}.flow-msg .flow-bad{color:#b3261e}
+.flow-done{margin-top:12px;float:right}

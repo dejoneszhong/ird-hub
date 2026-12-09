@@ -10,7 +10,9 @@ const contact=()=>state&&state.contacts.find(c=>c.id===cur)||null;
 const typed=()=>g('invSearch').value.replace(/\s+/g,' ').trim();
 const exact=()=>state&&state.contacts.find(c=>c.name.toLowerCase()===typed().toLowerCase())||null;
 const blank=()=>({description:'',code:(contact()&&contact().codes[0])||'',quantity:'1',unitAmount:'',discount:'',gst:true});
-const status=t=>{g('invStatus').textContent=t};
+const status=t=>{const e=g('invStatus');e.textContent=t;e.classList.remove('inv-bad')};
+// 开票前的校验提示：红色醒目显示并滚到可见处（原先只是按钮旁边的灰色小字，容易看漏）
+const warn=t=>{status(t);const e=g('invStatus');e.classList.add('inv-bad');e.scrollIntoView({block:'center',behavior:'smooth'})};
 const taxSel=g('invTax');   // 整张发票含税/不含税：显示在明细表“税率”标题后面
 const mode=()=>taxSel.value;
 
@@ -108,7 +110,9 @@ function renderLines(){
   totals();
 }
 function addLine(l){
-  if(lines.length===1&&!lines[0].description&&!lines[0].unitAmount)lines=[l];else lines.push(l);renderLines();
+  // 末尾是空白行（先点了“加一行”或表单初始的空行）就直接填进去，不再在中间留一行空的
+  const last=lines[lines.length-1];
+  if(last&&!last.description&&!last.unitAmount)lines[lines.length-1]=l;else lines.push(l);renderLines();
 }
 function setDue(days){const d=g('invDate').value||nzToday();g('invDue').value=addDays(d,days)}
 taxSel.onchange=renderLines;
@@ -279,7 +283,7 @@ function renderEditUi(){
 }
 function formValues(){
   const t=totals();
-  return {contactId:(contact()||exact()||{}).id||'',contactName:typed(),email:g('invEmail').value.trim(),number:g('invNumber').value.trim(),date:g('invDate').value,due:g('invDue').value,reference:g('invRef').value,taxMode:mode(),total:t.gross.toFixed(2),lines:lines.map(l=>({...l}))};
+  return {contactId:(contact()||exact()||{}).id||'',contactName:typed(),email:g('invEmail').value.trim(),number:g('invNumber').value.trim(),date:g('invDate').value,due:g('invDue').value,reference:g('invRef').value,taxMode:mode(),total:t.gross.toFixed(2),lines:lines.map(l=>({...l})),scheduleAt:(()=>{try{return sched()}catch(e){return ''}})()};
 }
 g('invSave').onclick=async()=>{
   const b=g('invSave');b.disabled=true;
@@ -304,6 +308,7 @@ window.invEditDraft=async draft=>{
   g('invNumber').value=draft.number;g('invDate').value=draft.date||nzToday();g('invDue').value=draft.due;g('invRef').value=draft.reference;taxSel.value=draft.taxMode||'Inclusive';
   g('invCodes').innerHTML=(c?c.codes:[]).map(x=>`<option value="${esc(x)}">`).join('');g('invNumNote').textContent='';
   lines=draft.lines.length?draft.lines.map(l=>({description:l.description,code:l.code,quantity:l.quantity,unitAmount:l.unitAmount,discount:l.discount||'',gst:l.gst!==false})):[blank()];
+  spSet('invSchedule',draft.scheduleAt||'');
   editing=draft.id;editNo=draft.number;renderEditUi();renderChips();renderLines();renderDrafts();status('');
 };
 
@@ -325,11 +330,11 @@ g('invScheduleClear').onclick=()=>spClear('invSchedule');
 function modalErr(t){g('invModalErr').textContent=t;g('invModalErr').hidden=!t}
 function closeModal(){g('invModal').hidden=true;g('invIssue').focus()}
 g('invIssue').onclick=()=>{
-  if(!typed()){status('请先填联系人');return}
-  if(!g('invNumber').value.trim()){status('请填发票号');return}
-  if(!lines.some(l=>l.description.trim()||l.unitAmount.trim())){status('至少要有一行开票内容');return}
-  const bl=badLine();if(bl){status(bl);return}
-  try{sched()}catch(e){status(e.message);return}
+  if(!typed()){warn('请先填联系人');return}
+  if(!g('invNumber').value.trim()){warn('请填发票号');return}
+  if(!lines.some(l=>l.description.trim()||l.unitAmount.trim())){warn('至少要有一行开票内容');return}
+  const bl=badLine();if(bl){warn(bl);return}
+  try{sched()}catch(e){warn(e.message);return}
   const known=contact()||exact(),t=totals(),email=g('invEmail').value.trim()||(known&&known.email)||'';
   g('invModalSum').textContent=`${typed()} · ${g('invNumber').value.trim()} · 合计 $${money(t.gross)}`+(sched()?` · 定时 ${sched().replace('T',' ')}（新西兰时间）`:'');
   g('invModalNew').hidden=!!known;g('invModalNew').textContent=known?'':`系统里没有「${typed()}」：开票后会保存为新联系人，Xero 里按名称匹配已有联系人，没有就新建。`;

@@ -1,7 +1,5 @@
-"""Xero 开票页的本地记忆：联系人、每个联系人的发票号、常用开票内容和 code。
-
-不访问 Xero。联系人/发票保存在 gst-data 卷的 invoicing.json 里；
-Xero 联系人下载和草稿创建要等另行授权（写权限）后再接，见 STATUS。
+"""开票页的本地记忆与校验：联系人、发票号、常用开票内容和 code，保存在 gst-data 卷的 invoicing.json。
+本模块不直接访问 Xero；与 Xero 的读写由 app.py 经共用 broker 完成。
 """
 import re, csv, io, secrets
 from datetime import datetime, timezone
@@ -11,7 +9,6 @@ MAX_CONTACTS = 2000
 MAX_TEMPLATES = 50
 MAX_CODES = 12
 GST_RATE = Decimal('0.15')
-EMPTY = {'contacts': {}, 'invoices': []}
 
 
 def _text(v, label, limit, required=False):
@@ -33,7 +30,12 @@ def _multiline(v, label, limit, required=False):
     return v
 
 
-MAX_DESC = 500
+MAX_DESC = 500  # 和 broker policy.ts 的行描述上限保持一致
+
+
+def _tkey(desc):
+    """常用内容按描述去重的键：忽略空白和大小写（含换行）。"""
+    return ' '.join(str(desc or '').split()).lower()
 
 
 def _money(v, label, allow_blank=False):
@@ -76,7 +78,7 @@ def next_number(last):
 
 def clean_template(t):
     return {
-        'description': _text(t.get('description'), '开票内容', 200, True),
+        'description': _multiline(t.get('description'), '开票内容', MAX_DESC, True),
         'code': _code(t.get('code')),
         'unitAmount': _money(t.get('unitAmount'), '单价', True),
         'quantity': _money(t.get('quantity') or '1', '数量'),
@@ -100,7 +102,7 @@ def clean_contact(c, existing=None):
         seen, tpl = set(), []
         for t in c['templates']:
             t = clean_template(t)
-            k = t['description'].lower()
+            k = _tkey(t['description'])
             if k not in seen:
                 seen.add(k)
                 tpl.append(t)
@@ -179,9 +181,9 @@ def remember(contact, invoice):
     for ln in invoice['lines']:
         if ln['code']:
             contact['codes'] = ([ln['code']] + [c for c in contact['codes'] if c != ln['code']])[:MAX_CODES]
-        key = ' '.join(ln['description'].split()).lower()
-        tpl = {'description': ' '.join(ln['description'].split()), 'code': ln['code'], 'unitAmount': ln['unitAmount'], 'quantity': ln['quantity']}
-        contact['templates'] = [t for t in contact['templates'] if t['description'].lower() != key]
+        key = _tkey(ln['description'])
+        tpl = {'description': ln['description'], 'code': ln['code'], 'unitAmount': ln['unitAmount'], 'quantity': ln['quantity']}
+        contact['templates'] = [t for t in contact['templates'] if _tkey(t['description']) != key]
         contact['templates'].insert(0, tpl)
     contact['templates'] = contact['templates'][:MAX_TEMPLATES]
     return contact
@@ -274,10 +276,10 @@ def xero_history(contact_invoices):
             last = str(inv['InvoiceNumber'])[:40]
         for ln in inv.get('LineItems') or []:
             try:
-                desc = ' '.join(str(ln.get('Description') or '').split())[:200]
-                if not desc or desc.lower() in seen:
+                desc = _multiline_loose(ln.get('Description'))[:MAX_DESC]
+                if not desc or _tkey(desc) in seen:
                     continue
-                seen.add(desc.lower())
+                seen.add(_tkey(desc))
                 items.append(clean_template({'description': desc, 'code': ln.get('AccountCode') or '',
                                              'unitAmount': ln.get('UnitAmount') if ln.get('UnitAmount') is not None else '',
                                              'quantity': ln.get('Quantity') or 1}))
@@ -287,12 +289,12 @@ def xero_history(contact_invoices):
 
 
 def merge_templates(contact, items):
-    have = {t['description'].lower() for t in contact['templates']}
+    have = {_tkey(t['description']) for t in contact['templates']}
     added = 0
     for t in items:
-        if t['description'].lower() not in have and len(contact['templates']) < MAX_TEMPLATES:
+        if _tkey(t['description']) not in have and len(contact['templates']) < MAX_TEMPLATES:
             contact['templates'].append(t)
-            have.add(t['description'].lower())
+            have.add(_tkey(t['description']))
             added += 1
             if t['code'] and t['code'] not in contact['codes'] and len(contact['codes']) < MAX_CODES:
                 contact['codes'].append(t['code'])
@@ -365,6 +367,7 @@ def clean_draft(d):
     mode = d.get('taxMode') if d.get('taxMode') in TAX_MODES else 'Inclusive'
     date = str(d.get('date') or '').strip()
     due = str(d.get('due') or '').strip()
+    sched = str(d.get('scheduleAt') or '').strip()
     out = {
         'id': re.sub(r'[^0-9a-zA-Z]', '', str(d.get('id') or ''))[:16] or secrets.token_hex(6),
         'contactId': re.sub(r'[^0-9a-zA-Z]', '', str(d.get('contactId') or ''))[:16],
@@ -375,6 +378,7 @@ def clean_draft(d):
         'due': due if re.fullmatch(r'\d{4}-\d{2}-\d{2}', due) else '',
         'reference': ' '.join(str(d.get('reference') or '').split())[:80],
         'taxMode': mode, 'lines': lines,
+        'scheduleAt': sched if re.fullmatch(r'\d{4}-\d{2}-\d{2}T\d{2}:\d{2}', sched) else '',
     }
     try:
         total = Decimal(str(d.get('total') or '0'))
@@ -405,7 +409,7 @@ def history_rows(drafts, invoices, scheduled=()):
                      'content': _content(d['lines']), 'total': d.get('total', '0.00'), 'status': 'localdraft', 'draft': d, 'xeroUrl': ''})
     for i in invoices:
         rows.append({'kind': 'invoice', 'id': i['id'], 'xeroId': i.get('xeroId', ''), 'contactName': i['contactName'], 'date': i['date'], 'due': i['due'], 'number': i['number'],
-                     'content': _content(i['lines']), 'total': i['total'], 'status': i.get('xero') or 'local', 'xeroUrl': i.get('xeroUrl', '')})
+                     'content': _content(i['lines']), 'total': i['total'], 'status': i.get('xero') or 'local', 'xeroUrl': i.get('xeroUrl', ''), 'note': i.get('note', '')})
     for j in scheduled:
         if j['type'] == 'issue':
             pl = j['payload']

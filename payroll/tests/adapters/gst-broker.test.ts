@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { authorized, hasAccounting, hasInvoiceWrite, buildInvoiceDraft, validRead, SCOPES, PAYROLL_SCOPES, ACCOUNTING_SCOPES } from '../../src/gst-broker/policy.ts';
+import { authorized, hasAccounting, hasInvoiceWrite, buildInvoiceDraft, validRead, SCOPES, PAYROLL_SCOPES, ACCOUNTING_SCOPES, MAX_DESC } from '../../src/gst-broker/policy.ts';
 test('broker bearer required, wrong or missing credentials rejected',()=>{const key='a'.repeat(48);assert.equal(authorized(undefined,key),false);assert.equal(authorized('Bearer '+'b'.repeat(48),key),false);assert.equal(authorized('Bearer '+key,key),true);});
 test('all payroll permissions retained; accounting grant required',()=>{assert.equal(hasAccounting(PAYROLL_SCOPES.join(' ')),false);assert.equal(hasAccounting(SCOPES.join(' ')),true);});
 test('only fixed accounting GET resources allowed',()=>{for(const p of ['Contacts','Payments','BankTransactions','Reports/ProfitAndLoss','Invoices/ce710cd5-faba-4f8a-9546-a8be4b33c668'])assert.doesNotThrow(()=>validRead(p,{page:1}));for(const p of ['Payroll/PayRuns','https://evil.example','../Invoices','Invoices','Reports/GSTReport'])assert.throws(()=>validRead(p,{}));});
@@ -47,6 +47,12 @@ test('invoice line description may be multi-line, other control characters stay 
   const mk=(d:string)=>buildInvoiceDraft({...draftBase,lines:[{description:d,quantity:1,unitAmount:30,gst:true}]} as Record<string,unknown>) as {payload:Record<string,any>};
   assert.equal(mk('Delivery\n11 Nov - Kāinga Ora').payload.LineItems[0].Description,'Delivery\n11 Nov - Kāinga Ora');
   assert.equal(mk('a\r\nb').payload.LineItems[0].Description,'a\nb');
-  for(const bad of ['a\u0000b','a\u001bb','a\tb','\n\n','x'.repeat(201)])assert.throws(()=>mk(bad),/DRAFT_INVALID/);
+  for(const bad of ['a\u0000b','a\u001bb','a\tb','\n\n','x'.repeat(MAX_DESC+1)])assert.throws(()=>mk(bad),/DRAFT_INVALID/);
   assert.throws(()=>buildInvoiceDraft({...draftBase,reference:'a\nb'} as Record<string,unknown>),/DRAFT_INVALID/);
+});
+test('line description limit matches GST site (500, multi-line allowed)',()=>{
+  const line={quantity:1,unitAmount:1,gst:true};
+  const ok=buildInvoiceDraft({...draftBase,lines:[{...line,description:'a\n'+'x'.repeat(MAX_DESC-2)}]}).payload as Record<string,any>;
+  assert.equal(ok.LineItems[0].Description.length,MAX_DESC);
+  assert.throws(()=>buildInvoiceDraft({...draftBase,lines:[{...line,description:'x'.repeat(MAX_DESC+1)}]}),/DRAFT_INVALID/);
 });
