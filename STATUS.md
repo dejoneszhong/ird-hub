@@ -36,7 +36,7 @@
 ## GitHub 备份
 
 - 仓库 `dejoneszhong/ird-hub`（根目录一个仓库，origin `git@github-ird-hub:...`，部署密钥 `~/.ssh/id_ed25519_github_ird-hub`）；**PN64 是主源**，推送前先 fetch 查分叉。
-- 已推送到 e116495。**未推送**：开票校验提示醒目化（invoice.js/style.css/index.html）、payroll 依赖升级的 package-lock、本次精简。
+- 已推送到 e116495。本地已提交到 b2f98b8（2026-12-10，含此前未入库的 gst 改动与体检修复），**未推送**，推送待用户同意。
 - 根仓库命令加 `git -c safe.directory=/opt/docker/ird-hub`；`payroll/` 是嵌套 git，文件进根仓库索引须用 `hash-object -w` + `update-index --index-info`，不要直接 `git add payroll/`。
 
 ## 待办 / 提醒
