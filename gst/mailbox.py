@@ -9,7 +9,7 @@ import re
 from datetime import date, timedelta
 from email.header import decode_header, make_header
 
-SENDER = 'nzwgn04accountquery@mainfreight.com'
+SENDER = 'mainfreight.com'   # 实际发件人 nzwgn04.AccountQuery@mainfreight.com；按域名匹配，再靠附件名 TRAPRW 筛
 HOST = 'imap.gmail.com'
 
 
@@ -24,16 +24,17 @@ def credentials(path):
     return parts[0], ''.join(parts[1:])   # 应用专用密码显示为 4 组，空格去掉
 
 
-def _all_mail(m):
-    """Gmail 的“所有邮件”文件夹名随界面语言变化，按 \\All 标记找。"""
+def _folders(m):
+    """有“所有邮件”（\\All，名称随界面语言变化）就只查它；Gmail 设置里没在 IMAP 显示时，查收件箱和 Archive。"""
     typ, rows = m.list()
+    names = {}
     for raw in rows or []:
         line = raw.decode('utf-8', 'replace') if isinstance(raw, bytes) else str(raw)
-        if '\\All' in line:
-            name = re.search(r'"([^"]+)"\s*$', line) or re.search(r'(\S+)\s*$', line)
-            if name:
-                return '"' + name[1] + '"'
-    return 'INBOX'
+        name = re.search(r'"([^"]+)"\s*$', line) or re.search(r'(\S+)\s*$', line)
+        if name and '\\Noselect' not in line:
+            names[name[1]] = line
+    full = next((n for n, line in names.items() if '\\All' in line), None)
+    return ['"' + n + '"' for n in ([full] if full else ['INBOX'] + [n for n in names if n.lower() == 'archive'])]
 
 
 def _text(v):
@@ -51,13 +52,25 @@ def statements(path, days=21, host=HOST, imap=imaplib.IMAP4_SSL):
     m = imap(host, 993, timeout=30)
     try:
         m.login(*cred)
-        typ, _ = m.select(_all_mail(m), readonly=True)
-        if typ != 'OK':
-            raise RuntimeError('无法只读打开邮箱')
         since = (date.today() - timedelta(days=days)).strftime('%d-%b-%Y')
-        typ, data = m.search(None, 'FROM', '"' + SENDER + '"', 'SINCE', since)
         out = []
-        for num in (data[0].split() if data and data[0] else []):
+        for folder in _folders(m):
+            typ, _ = m.select(folder, readonly=True)
+            if typ != 'OK':
+                raise RuntimeError('无法只读打开邮箱 ' + folder)
+            typ, data = m.search(None, 'FROM', '"' + SENDER + '"', 'SINCE', since)
+            out += _fetch(m, data[0].split() if data and data[0] else [])
+        return out
+    finally:
+        try:
+            m.logout()
+        except Exception:
+            pass
+
+
+def _fetch(m, nums):
+        out = []
+        for num in nums:
             typ, parts = m.fetch(num, '(BODY.PEEK[])')
             raw = next((p[1] for p in parts or [] if isinstance(p, tuple)), None)
             if not raw:
@@ -70,8 +83,3 @@ def statements(path, days=21, host=HOST, imap=imaplib.IMAP4_SSL):
                                 'subject': _text(msg.get('Subject')), 'filename': name,
                                 'pdf': part.get_payload(decode=True) or b''})
         return out
-    finally:
-        try:
-            m.logout()
-        except Exception:
-            pass
