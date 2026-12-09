@@ -261,3 +261,11 @@
 - **影响**：仅工资页显示；scheduler 与 Telegram 通知未改。
 - **下一步**：本次提交未推送 GitHub，待用户同意。
 - **阻塞**：无。
+
+## 本次变更（2026-12-10 开票页拖入 Mainfreight 账单）
+
+- **变更**：新增 `gst/mainfreight.py`（解析 Mainfreight 周账单 PDF 文字：每条运单含税须≈不含税×1.15，运单含税合计须等于账单 Charge (incl GST)，否则整份报错不猜）；`POST /api/invoice/mainfreight`（只读，不存文件；标出默认不开的：Your Ref 为 TPL、运单号已出现在以前的发票或待执行定时发票里）。开票页加拖入区：拖入后联系人 GRABME LTD、含税、参考 `Mainfreight Week <周号>`，每条运单一行（`<运单号> <名称>`、科目 223、单价=含税金额）；删掉的行和默认未放的运单列在上方可“加回”；发送仍走原有开票流程。用户选择：每条运单一行、TPL 默认去掉、邮件自动导入暂不做。Dockerfile 加入 mainfreight.py；invoice.js / style.css 版本号 20261210。
+- **验证**：gst unittest 136 项通过（新增解析、合计不符拒绝、接口标记 3 项）；用户给的真实账单 202649 解析 4 条、合计 414.00 对上；临时实例 + 无头 Chromium（CDP 模拟拖入）：放进 3 条合计 282.18、YAN HAI 标 TPL 未放、删一行后进入加回列表、加回生效；已重建 gst-return（healthy）。回滚镜像 `gst-return:rollback-pre-mainfreight-20261210`。
+- **影响**：仅开票页新增入口；原开票、定时、Xero 写入流程未改。
+- **下一步**：邮件自动导入（需 Gmail IMAP 只读凭据）待用户决定；上次提交 f67b080 与本次提交均未推送 GitHub，待用户同意。
+- **阻塞**：无。

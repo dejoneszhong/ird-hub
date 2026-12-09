@@ -391,3 +391,9 @@ button.btn-issue:focus-visible{outline:3px solid var(--focus);outline-offset:3px
 @keyframes flow-spin{to{transform:rotate(360deg)}}
 .flow-msg p{margin:4px 0;font-size:14px}.flow-msg .flow-bad{color:#b3261e}
 .flow-done{margin-top:12px;float:right}
+.mf-drop{border:1.5px dashed var(--line-strong);border-radius:8px;padding:14px 18px;margin:0 0 12px;color:var(--muted);cursor:pointer;text-align:center}
+.mf-drop:hover,.mf-drop:focus-visible,.mf-drop.over{border-color:var(--focus);color:var(--ink);background:var(--quiet)}
+.mf-out{margin:0 0 12px}
+.mf-out ul{list-style:none;margin:6px 0 0;padding:0;display:grid;gap:6px}
+.mf-out li{display:flex;align-items:center;gap:12px;justify-content:space-between;max-width:720px}
+.mf-out li button{padding:3px 12px;min-height:0;font-size:13px;border-radius:14px}

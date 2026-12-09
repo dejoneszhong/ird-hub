@@ -1062,3 +1062,38 @@ class ActualFreightTests(unittest.TestCase):
             r=c.post('/api/calculate',json={'start':'2026-12','count':1},headers={'X-CSRF-Token':csrf}).get_json()
         m=r['months'][0];self.assertEqual((m['values']['freight']['value'],m['values']['deduction']['value'],m['totals']['health']),('27.00','0.00','87.00'))
         self.assertIn('运费（订单实收）：$27.00',r['text']);self.assertNotIn('钱芳扣减',r['text'])
+
+class MainfreightTests(unittest.TestCase):
+    """Mainfreight 周账单解析：按 pypdf 抽出的逐行文本；合计不符或数字列异常整份报错，不猜。"""
+    ROWS=['01/12','Payment received Week 202648','202648','0.00','0.00%','-59.66','-59.66',
+          '30/11','FWM64553880','AKL WGN 02','FULL HEALTH365','[R]','1','0.96','200','26.27','28.20%','119.44','137.36',
+          '01/12','FWM64591956','AKL WGN 02','YAN HAI','[R]TPL','7','0.64','97','17.52','28.20%','114.63','131.82']
+    def text(self,rows=None,total='269.18'):
+        return '\n'.join(['Mainfreight Limited','Week Ending','04 December 2026','TRAPRW202649','Charge (excl GST)','GST','Charge (incl GST)','234.07','35.11',total]+(rows or self.ROWS))
+    def test_parse(self):
+        import mainfreight
+        r=mainfreight.parse(self.text())
+        self.assertEqual((r['week'],r['weekEnding'],r['totalIncl']),('202649','04 December 2026','269.18'))
+        self.assertEqual([(x['ref'],x['name'],x['yourRef'],x['incl']) for x in r['rows']],[('FWM64553880','FULL HEALTH365','','137.36'),('FWM64591956','YAN HAI','TPL','131.82')])
+    def test_mismatch_rejected(self):
+        import mainfreight
+        with self.assertRaises(ValueError):mainfreight.parse(self.text(total='300.00'))
+        bad=list(self.ROWS);bad[18]='999.99'
+        with self.assertRaises(ValueError):mainfreight.parse(self.text(rows=bad))
+        with self.assertRaises(ValueError):mainfreight.parse('Some other PDF')
+    def test_endpoint_marks_tpl_and_already_invoiced(self):
+        import invoicing
+        c=app.test_client();c.get('/')
+        with c.session_transaction() as sess:csrf=sess['csrf']
+        old=s.read('invoicing.json',None)
+        try:
+            s.save('invoicing.json',{'contacts':{'g':{'id':'g','name':'GRABME LTD','email':'','lastInvoice':'','xeroId':'','codes':[],'templates':[]}},
+                   'invoices':[{'number':'INV-0921','contactName':'GRABME LTD','lines':[{'description':'Mainfreight Week 202649\nFWM64553880 FULL HEALTH365 NZ$137.36'}]}]})
+            from io import BytesIO
+            with patch('bills.extract_text',return_value=self.text()):
+                r=c.post('/api/invoice/mainfreight',data={'file':(BytesIO(b'%PDF'),'s.pdf')},headers={'X-CSRF-Token':csrf},content_type='multipart/form-data').get_json()
+            self.assertEqual(r['contactId'],'g')
+            self.assertEqual([x['skip'] for x in r['rows']],['已开过 INV-0921','Your Ref TPL'])
+        finally:
+            if old is None:(s.DATA/'invoicing.json').unlink(missing_ok=True)
+            else:s.save('invoicing.json',old)

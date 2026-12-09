@@ -162,6 +162,23 @@ def invoice_data():
     draft=bool(s.broker_status().get('invoiceWrite'));_tk=_taken()
     return {'contacts':sorted(d['contacts'].values(),key=lambda c:c['name'].lower()),'invoices':d['invoices'][-100:][::-1],'terms':d['terms'],'drafts':d['drafts'],'next':{c['id']:_free_next(invoicing.next_number(c['lastInvoice']),_tk) for c in d['contacts'].values()},'costAccounts':invoicing.COST_ACCOUNTS,'xero':{'contacts':True,'draft':draft,'note':XERO_DRAFT_NOTE if draft else XERO_NO_WRITE_NOTE}}
 
+@app.post('/api/invoice/mainfreight')
+def invoice_mainfreight():
+    """拖入 Mainfreight 周账单 PDF：解析出运单明细，标出默认不开的（Your Ref 为 TPL、已在以前的发票或定时任务里开过）。只读，不保存文件。"""
+    import bills, mainfreight
+    upload=request.files.get('file')
+    if upload is None or not (upload.filename or '').lower().endswith('.pdf'):raise ValueError('请拖入 Mainfreight 账单 PDF')
+    out=mainfreight.parse(bills.extract_text(upload.read()))
+    d=_invoicing()
+    used=[(x['number'],' '.join(l['description'] for l in x['lines'])) for x in d['invoices']]
+    used+=[('定时发送 '+str(j['payload'].get('number') or ''),' '.join(str(l.get('description') or '') for l in j['payload'].get('lines') or [])) for j in d['scheduled'] if j['type']=='issue' and j['status'] in ('pending','running')]
+    for r in out['rows']:
+        hit=next((n for n,text in used if r['ref'] in text),None)
+        r['skip']=('已开过 '+hit) if hit else ('Your Ref '+r['yourRef']) if r['yourRef'].upper()=='TPL' else ''
+    contact=next((c for c in d['contacts'].values() if c['name'].strip().lower()=='grabme ltd'),None)
+    out['contactId']=contact['id'] if contact else ''
+    return out
+
 @app.get('/api/invoice/terms')
 def invoice_terms():
     return {'terms':_invoicing()['terms']}

@@ -120,6 +120,7 @@ g('invAddLine').onclick=()=>{lines.push(blank());renderLines()};
 document.querySelectorAll('[data-due]').forEach(b=>b.onclick=()=>setDue(Number(b.dataset.due)));
 
 function resetForm(){
+  mf=null;g('mfOut').hidden=true;
   editing='';editNo='';renderEditUi();cur='';g('invSearch').value='';g('invEmail').value='';g('invRef').value='';spClear('invSchedule');g('invDate').value=nzToday();setDue(14);
   g('invNumber').value=state&&state.nextOrg||'';g('invNumNote').textContent='';g('invCodes').innerHTML='';
   lines=[blank()];renderChips();renderLines();
@@ -368,6 +369,41 @@ function goList(msg){window.__listNote=msg||'';location.hash='#invoice-history'}
 window.invNew=async()=>{try{await ensure()}catch(e){}resetForm();status('');location.hash='#invoice'};
 g('invManual').onclick=()=>issue('manual');
 g('invSend').onclick=()=>issue('send');
+
+/* ---------- Mainfreight 周账单：拖入 PDF → 每条运单一行（GRABME LTD、223、含税）；TPL 与已开过的默认不放，可加回 ---------- */
+let mf=null;
+const mfLine=x=>({description:x.ref+' '+x.name,code:'223',quantity:'1',unitAmount:x.incl,discount:'',gst:true,mf:x.ref});
+function mfRender(){
+  const out=g('mfOut');if(!mf){out.hidden=true;return}
+  const inForm=new Set(lines.map(l=>l.mf).filter(Boolean)),left=mf.rows.filter(x=>!inForm.has(x.ref));
+  out.innerHTML=`<p class="note">Mainfreight Week ${esc(mf.week)} · 账单合计 ${esc(mf.totalIncl)} · 已放进 ${inForm.size} 条</p>`+(left.length?`<ul>${left.map(x=>`<li><span>${esc(x.ref)} ${esc(x.name)} · ${esc(x.incl)}${x.skip?' · '+esc(x.skip):''}</span><button type="button" class="secondary mini" data-mf="${esc(x.ref)}">加回</button></li>`).join('')}</ul>`:'');
+  out.hidden=false;
+  out.querySelectorAll('[data-mf]').forEach(b=>b.onclick=()=>{const x=mf.rows.find(r=>r.ref===b.dataset.mf);if(x){addLine(mfLine(x));mfRender()}});
+}
+async function mfImport(file){
+  if(!file)return;
+  if(typed()||lines.some(l=>l.description||l.unitAmount)){warn('当前发票还有内容：先保存或清空，再拖入账单');return}
+  status('正在读取账单…');
+  let r;
+  try{const fd=new FormData();fd.append('file',file);const res=await fetch('/api/invoice/mainfreight',{method:'POST',headers:{'X-CSRF-Token':CSRF},body:fd});r=await res.json();if(!res.ok)throw Error(r.error||'读取失败')}
+  catch(e){warn(e.message);return}
+  mf=r;taxSel.value='Inclusive';g('invRef').value='Mainfreight Week '+r.week;
+  lines=r.rows.filter(x=>!x.skip).map(mfLine);if(!lines.length)lines=[blank()];
+  renderLines();mfRender();
+  if(r.contactId)pick(r.contactId);else{g('invSearch').value='GRABME LTD';status('没找到联系人 GRABME LTD，请确认联系人')}
+  if(r.contactId)status('');
+}
+{
+  const drop=g('mfDrop'),file=g('mfFile'),tab=g('tabInvoice');
+  drop.onclick=()=>file.click();drop.onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();file.click()}};
+  file.onchange=()=>{mfImport(file.files[0]);file.value=''};
+  // 拖到开票页任何地方都算，避免浏览器直接打开 PDF
+  tab.addEventListener('dragover',e=>{if([...e.dataTransfer.types].includes('Files')){e.preventDefault();drop.classList.add('over')}});
+  tab.addEventListener('dragleave',e=>{if(!tab.contains(e.relatedTarget))drop.classList.remove('over')});
+  tab.addEventListener('drop',e=>{if(!e.dataTransfer.files.length)return;e.preventDefault();drop.classList.remove('over');mfImport(e.dataTransfer.files[0])});
+}
+// 删掉一行后，被删的运单回到“加回”列表
+g('invLines').addEventListener('click',e=>{if(mf&&e.target.closest('[data-rm]'))setTimeout(mfRender,0)});
 
 function ensure(){
   return ready||(ready=(async()=>{
