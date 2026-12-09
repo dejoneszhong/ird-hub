@@ -7,6 +7,10 @@ services:
     restart: unless-stopped
     init: true
     ports: ["127.0.0.1:8092:8092"]
+    # 与工资提醒共用同一个 Telegram 机器人（只读注入，不复制、不改）：新的 Mainfreight 账单到了时提醒
+    env_file:
+      - path: /home/dejones/.config/payroll-telegram/telegram.env
+        required: false
     environment:
       TZ: Pacific/Auckland
       MILK_NAS_DIR: /nas-milk

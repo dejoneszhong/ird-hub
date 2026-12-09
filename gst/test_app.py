@@ -1151,9 +1151,19 @@ class MailboxTests(unittest.TestCase):
             def ex(raw):
                 if raw==b'50':raise ValueError('PDF 无法读取')
                 return txt().replace('TRAPRW202649','TRAPRW2026'+raw.decode())
+            sent=[]
+            tg=patch('app._telegram',side_effect=lambda t:sent.append(t.split('\n')[0]));tg.start();self.addCleanup(tg.stop)
+            with patch.object(mailbox,'statements',return_value=[got[1]]),patch('bills.extract_text',side_effect=ex),patch('app._telegram',side_effect=RuntimeError('x')):
+                c.post('/api/invoice/mainfreight/check',json={},headers=H)   # 发送失败：留到下次
+            self.assertFalse(s.read('mainfreight-inbox.json',{})['weeks']['202649']['notified'])
             with patch.object(mailbox,'statements',return_value=got),patch('bills.extract_text',side_effect=ex):
                 r=c.post('/api/invoice/mainfreight/check',json={},headers=H).get_json()
             self.assertEqual([(w['week'],w['error']) for w in r['weeks']],[('202649',''),('202650','PDF 无法读取')])
+            self.assertEqual(sorted(sent),['Mainfreight Week 202649 账单到了：1 条待开票，合计 137.36','Mainfreight Week 202650 账单到了，但没能自动读取：PDF 无法读取'])
+            self.assertTrue(s.read('mainfreight-inbox.json',{})['weeks']['202648']['notified'])   # 已开过的不发，也不再等
+            sent.clear()
+            with patch.object(mailbox,'statements',return_value=got),patch('bills.extract_text',side_effect=ex):c.post('/api/invoice/mainfreight/check',json={},headers=H)
+            self.assertEqual(sent,[])   # 同一周只提醒一次
             self.assertEqual(r['weeks'][0]['contactId'],'g')
             self.assertEqual([x['skip'] for x in r['weeks'][0]['rows']],['','Your Ref TPL'])
             r=c.post('/api/invoice/mainfreight/dismiss',json={'week':'202650'},headers=H).get_json()

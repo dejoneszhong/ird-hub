@@ -285,3 +285,11 @@
 - **影响**：无新增写入；仍只读邮箱。
 - **下一步**：9d0bde6 与本次提交待用户同意后推送 GitHub。
 - **阻塞**：无。
+
+## 本次变更（2026-12-10 Mainfreight 新账单 Telegram 提醒）
+
+- **变更**：gst `compose.yaml` 以 env_file 只读注入工资提醒同一个 Telegram 机器人配置（`/home/dejones/.config/payroll-telegram/telegram.env`，未读取、未复制 token）；`app.py` 新增 `_telegram()`（错误信息不含 token）与 `_mail_notify()`：查收后新存的周（`notified=False`）若仍待开票，发一条“Mainfreight Week X 账单到了：N 条待开票，合计 Y”+ 开票页链接；读取失败的也提醒；已开过/已忽略的不发；发送失败留到下次查收重发；每周只提醒一次。旧周无 `notified` 字段，视为已提醒。
+- **验证**：gst unittest 138 项通过（提醒内容、失败重发、同周不重复、已开过不发）；已重建 gst-return（healthy）；向用户发送测试消息成功；真实查收无错误、未对旧周补发。回滚镜像 `gst-return:rollback-pre-mftelegram-20261210`。
+- **影响**：gst-return 容器多了 Telegram 机器人凭据环境变量；新增对 api.telegram.org 的出站请求。
+- **下一步**：等下周账单（约 12-14 起）实际触发一次核对；本次提交待用户同意推送。
+- **阻塞**：无。

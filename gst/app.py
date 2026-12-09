@@ -208,9 +208,46 @@ def _mail_check():
     except Exception as e:err='邮箱查收失败：'+(str(e) or type(e).__name__)[:200]
     with s.LOCK:   # 连邮箱不占锁；合并时已存的周（含已忽略）保持不变
         box=s.read('mainfreight-inbox.json',{'weeks':{}})
-        for k,w in found.items():box['weeks'].setdefault(k,w)
+        for k,w in found.items():
+            if k not in box['weeks']:box['weeks'][k]=dict(w,notified=False)
         box.update(checkedAt=now,error=err);s.save('mainfreight-inbox.json',box)
+    _mail_notify()
     return box
+
+def _telegram(text):
+    token,chat=os.environ.get('TELEGRAM_BOT_TOKEN',''),os.environ.get('TELEGRAM_CHAT_ID','')
+    if not token or not chat:raise RuntimeError('未配置 Telegram')
+    data=json.dumps({'chat_id':chat,'text':text,'disable_web_page_preview':True}).encode()
+    req=urllib.request.Request('https://api.telegram.org/bot'+token+'/sendMessage',data=data,headers={'Content-Type':'application/json'})
+    try:
+        with urllib.request.urlopen(req,timeout=20) as r:ok=json.loads(r.read()).get('ok')
+    except Exception:ok=False   # 不把带 token 的地址或响应写进错误
+    if not ok:raise RuntimeError('Telegram 发送失败')
+
+def _mail_notify():
+    """新收到的账单（notified=False）还待开票就发一次 Telegram；发送失败留到下次查收再发；已开过、已忽略的不发。"""
+    with s.LOCK:box=s.read('mainfreight-inbox.json',{'weeks':{}});d=_invoicing()
+    due=[]
+    for k,w in sorted(box['weeks'].items()):
+        if w.get('notified',True) or w.get('dismissed'):continue
+        if w.get('error'):due.append((k,f'Mainfreight Week {k} 账单到了，但没能自动读取：{w["error"]}'))
+        else:
+            m=_mf_mark(w,d);left=[r for r in m['rows'] if not r['skip']]
+            if m['invoiced'] or not left:due.append((k,None));continue
+            total=sum((Decimal(r['incl']) for r in left),Decimal(0))
+            due.append((k,f'Mainfreight Week {k} 账单到了：{len(left)} 条待开票，合计 {total:.2f}'))
+    sent=[]
+    for k,text in due:
+        if text:
+            try:_telegram(text+'\n'+os.environ.get('APP_ORIGIN','http://localhost:8092').rstrip('/')+'/#invoice')
+            except Exception:continue
+        sent.append(k)
+    if sent:
+        with s.LOCK:
+            box=s.read('mainfreight-inbox.json',{'weeks':{}})
+            for k in sent:
+                if k in box['weeks']:box['weeks'][k]['notified']=True
+            s.save('mainfreight-inbox.json',box)
 
 @app.get('/api/invoice/mainfreight/inbox')
 def invoice_mainfreight_inbox():
