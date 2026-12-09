@@ -168,16 +168,74 @@ def invoice_mainfreight():
     import bills, mainfreight
     upload=request.files.get('file')
     if upload is None or not (upload.filename or '').lower().endswith('.pdf'):raise ValueError('请拖入 Mainfreight 账单 PDF')
-    out=mainfreight.parse(bills.extract_text(upload.read()))
-    d=_invoicing()
-    used=[(x['number'],' '.join(l['description'] for l in x['lines'])) for x in d['invoices']]
-    used+=[('定时发送 '+str(j['payload'].get('number') or ''),' '.join(str(l.get('description') or '') for l in j['payload'].get('lines') or [])) for j in d['scheduled'] if j['type']=='issue' and j['status'] in ('pending','running')]
+    return _mf_mark(mainfreight.parse(bills.extract_text(upload.read())),_invoicing())
+
+mainfreight_ref=re.compile(r'\b[A-Z]{2,5}\d{6,}\b').search
+
+def _mf_mark(out,d):
+    """标出默认不开的运单：发票（含待执行的定时发票）的内容或参考里已有该运单号或“Mainfreight Week <周号>”的算已开过；Your Ref 为 TPL 的不开。"""
+    out=dict(out,rows=[dict(r) for r in out['rows']])
+    text=lambda x:' '.join([str(x.get('reference') or '')]+[str(l.get('description') or '') for l in x.get('lines') or []])
+    used=[(x['number'],text(x)) for x in d['invoices']]
+    used+=[('定时发送 '+str(j['payload'].get('number') or ''),text(j['payload'])) for j in d['scheduled'] if j['type']=='issue' and j['status'] in ('pending','running')]
+    weekly=[(n,t) for n,t in used if out.get('week') and 'Mainfreight Week '+out['week'] in t]
+    out['invoiced']=weekly[0][0] if weekly else ''
+    # 早期发票只写了周号、没列运单号：这一周全部算已开过；列了运单号的按运单号逐条对
+    whole=next((n for n,t in weekly if not mainfreight_ref(t)),None)
     for r in out['rows']:
-        hit=next((n for n,text in used if r['ref'] in text),None)
+        hit=whole or next((n for n,t in used if r['ref'] in t),None)
         r['skip']=('已开过 '+hit) if hit else ('Your Ref '+r['yourRef']) if r['yourRef'].upper()=='TPL' else ''
     contact=next((c for c in d['contacts'].values() if c['name'].strip().lower()=='grabme ltd'),None)
     out['contactId']=contact['id'] if contact else ''
     return out
+
+MAIL_CRED=os.environ.get('MAIL_CRED','/secrets/gmail-imap')
+MAIL_EVERY=3*3600
+
+def _mail_check():
+    """查收 Mainfreight 账单邮件，解析后按周号存进 mainfreight-inbox.json；已存的周不重复解析。"""
+    import bills, mailbox, mainfreight
+    now=datetime.now(timezone.utc).isoformat(timespec='seconds');found={};err=''
+    try:
+        got=mailbox.statements(MAIL_CRED)
+        if got is None:err='未配置邮箱凭据'
+        for m in got or []:
+            week=(re.search(r'(\d{6})',m['subject']) or re.search(r'^(\d{6})',m['filename']) or [None,''])[1]
+            if not week or week in found:continue
+            try:w=mainfreight.parse(bills.extract_text(m['pdf']));week=w['week'] or week;w['error']=''
+            except Exception as e:w={'week':week,'rows':[],'error':str(e)}
+            w.update(received=m['date'],dismissed=False);found[week]=w
+    except Exception as e:err='邮箱查收失败：'+(str(e) or type(e).__name__)[:200]
+    with s.LOCK:   # 连邮箱不占锁；合并时已存的周（含已忽略）保持不变
+        box=s.read('mainfreight-inbox.json',{'weeks':{}})
+        for k,w in found.items():box['weeks'].setdefault(k,w)
+        box.update(checkedAt=now,error=err);s.save('mainfreight-inbox.json',box)
+    return box
+
+@app.get('/api/invoice/mainfreight/inbox')
+def invoice_mainfreight_inbox():
+    """待开票的 Mainfreight 周账单：未忽略、没有发票写着这一周，且还有既没开过、也不是 TPL 的运单（解析失败的也列出，提示手动处理）。"""
+    box=s.read('mainfreight-inbox.json',{'weeks':{}});d=_invoicing();weeks=[]
+    for k in sorted(box['weeks']):
+        w=box['weeks'][k]
+        if w.get('dismissed'):continue
+        if w.get('error'):weeks.append(w);continue
+        w=_mf_mark(w,d)
+        if not w['invoiced'] and any(not r['skip'] for r in w['rows']):weeks.append(w)
+    return {'weeks':weeks,'checkedAt':box.get('checkedAt',''),'error':box.get('error','')}
+
+@app.post('/api/invoice/mainfreight/check')
+def invoice_mainfreight_check():
+    _mail_check();return invoice_mainfreight_inbox()
+
+@app.post('/api/invoice/mainfreight/dismiss')
+def invoice_mainfreight_dismiss():
+    week=str((request.get_json(silent=True) or {}).get('week') or '')
+    with s.LOCK:
+        box=s.read('mainfreight-inbox.json',{'weeks':{}})
+        if week not in box['weeks']:raise ValueError('没有这一周的账单')
+        box['weeks'][week]['dismissed']=True;s.save('mainfreight-inbox.json',box)
+    return invoice_mainfreight_inbox()
 
 @app.get('/api/invoice/terms')
 def invoice_terms():
@@ -480,9 +538,14 @@ def _scheduler_loop():
         for j in d['scheduled']:
             if j['status']=='running':j['status']='failed';j['error']='服务重启时正在发送，状态不明：请到 Xero 里确认是否已经开出，不要重复开票'
         s.save('invoicing.json',d)
+    last_mail=time.time()-MAIL_EVERY+60   # 启动 1 分钟后查一次，之后每 3 小时
     while True:
         try:_run_scheduled()
         except Exception:pass
+        if time.time()-last_mail>=MAIL_EVERY:
+            last_mail=time.time()
+            try:_mail_check()
+            except Exception:pass
         time.sleep(20)
 
 if os.environ.get('SCHEDULER','1')=='1' and not os.environ.get('PYTEST_CURRENT_TEST'):threading.Thread(target=_scheduler_loop,daemon=True).start()

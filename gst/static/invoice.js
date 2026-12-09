@@ -387,6 +387,9 @@ async function mfImport(file){
   let r;
   try{const fd=new FormData();fd.append('file',file);const res=await fetch('/api/invoice/mainfreight',{method:'POST',headers:{'X-CSRF-Token':CSRF},body:fd});r=await res.json();if(!res.ok)throw Error(r.error||'读取失败')}
   catch(e){warn(e.message);return}
+  mfLoad(r);
+}
+function mfLoad(r){
   mf=r;taxSel.value='Inclusive';g('invRef').value='Mainfreight Week '+r.week;
   lines=r.rows.filter(x=>!x.skip).map(mfLine);if(!lines.length)lines=[blank()];
   renderLines();mfRender();
@@ -402,6 +405,20 @@ async function mfImport(file){
   tab.addEventListener('dragleave',e=>{if(!tab.contains(e.relatedTarget))drop.classList.remove('over')});
   tab.addEventListener('drop',e=>{if(!e.dataTransfer.files.length)return;e.preventDefault();drop.classList.remove('over');mfImport(e.dataTransfer.files[0])});
 }
+/* ---------- 邮件里自动收到的账单：服务器每 3 小时只读查收一次 ---------- */
+let inbox=null;
+function inboxRender(){
+  const box=g('mfInbox');if(!inbox){box.hidden=true;return}
+  const rows=inbox.weeks.map(w=>`<li><span>Mainfreight Week ${esc(w.week)}${w.error?' · '+esc(w.error):` · ${w.rows.filter(x=>!x.skip).length} 条 · ${esc(w.totalIncl)}`}</span><span>${w.error?'':`<button type="button" class="mini" data-in="${esc(w.week)}">导入</button>`}<button type="button" class="secondary mini" data-dis="${esc(w.week)}">忽略</button></span></li>`).join('');
+  box.innerHTML=(rows?`<ul>${rows}</ul>`:'')+`<p class="note">${inbox.error?esc(inbox.error):'邮件账单已查收'+(inbox.checkedAt?' '+esc(new Date(inbox.checkedAt).toLocaleString('en-NZ',{timeZone:'Pacific/Auckland',dateStyle:'short',timeStyle:'short'})):'')}<button type="button" class="secondary mini" id="mfCheck">查收</button></p>`;
+  box.hidden=false;
+  box.querySelectorAll('[data-in]').forEach(b=>b.onclick=()=>{
+    if(typed()||lines.some(l=>l.description||l.unitAmount)){warn('当前发票还有内容：先保存或清空，再导入账单');return}
+    const w=inbox.weeks.find(x=>x.week===b.dataset.in);if(w)mfLoad(w)});
+  box.querySelectorAll('[data-dis]').forEach(b=>b.onclick=async()=>{try{inbox=await api('/api/invoice/mainfreight/dismiss',{week:b.dataset.dis});inboxRender()}catch(e){warn(e.message)}});
+  g('mfCheck').onclick=async e=>{e.target.disabled=true;e.target.textContent='查收中…';try{inbox=await api('/api/invoice/mainfreight/check',{})}catch(x){warn(x.message)}inboxRender()};
+}
+async function inboxLoad(){try{inbox=await api('/api/invoice/mainfreight/inbox');inboxRender()}catch(e){}}
 // 删掉一行后，被删的运单回到“加回”列表
 g('invLines').addEventListener('click',e=>{if(mf&&e.target.closest('[data-rm]'))setTimeout(mfRender,0)});
 
@@ -412,6 +429,7 @@ function ensure(){
   })().catch(e=>{ready=null;g('invXeroNote').textContent=e.message;throw e}));
 }
 window.loadInvoice=async()=>{
+  inboxLoad();
   if(state){try{terms=(await api('/api/invoice/terms')).terms;closeTerms()}catch(e){}return}
   try{await ensure()}catch(e){}
 };

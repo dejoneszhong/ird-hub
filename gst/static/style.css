@@ -397,3 +397,9 @@ button.btn-issue:focus-visible{outline:3px solid var(--focus);outline-offset:3px
 .mf-out ul{list-style:none;margin:6px 0 0;padding:0;display:grid;gap:6px}
 .mf-out li{display:flex;align-items:center;gap:12px;justify-content:space-between;max-width:720px}
 .mf-out li button{padding:3px 12px;min-height:0;font-size:13px;border-radius:14px}
+.mf-inbox{margin:0 0 12px}
+.mf-inbox ul{list-style:none;margin:0 0 6px;padding:0;display:grid;gap:6px}
+.mf-inbox li{display:flex;align-items:center;gap:12px;justify-content:space-between;max-width:720px}
+.mf-inbox li>span:last-child{display:flex;gap:8px}
+.mf-inbox button{padding:3px 12px;min-height:0;font-size:13px;border-radius:14px}
+.mf-inbox .note button{margin-left:10px}

@@ -269,3 +269,11 @@
 - **影响**：仅开票页新增入口；原开票、定时、Xero 写入流程未改。
 - **下一步**：邮件自动导入（需 Gmail IMAP 只读凭据）待用户决定；上次提交 f67b080 与本次提交均未推送 GitHub，待用户同意。
 - **阻塞**：无。
+
+## 本次变更（2026-12-10 Mainfreight 账单邮件自动导入）
+
+- **变更**：新增 `gst/mailbox.py`：IMAP 只读（按 `\All` 找“所有邮件”，`select readonly`、`BODY.PEEK`，不改已读、不删不移）查收发件人 `nzwgn04accountquery@mainfreight.com` 近 21 天邮件，取文件名含 TRAPRW 的 PDF。`app.py`：调度线程启动 1 分钟后、之后每 3 小时 `_mail_check()`，解析后按周号存 `mainfreight-inbox.json`（已存的周不覆盖）；`GET /api/invoice/mainfreight/inbox`、`POST .../check`（手动查收）、`POST .../dismiss`（忽略）；`_mf_mark` 抽出共用：发票参考或内容写着 `Mainfreight Week <周号>` 的周不再列为待开票；只写周号没列运单号的旧发票整周算已开过。开票页拖入框上方列待开票周（导入 / 忽略 / 查收）。凭据：sudo 新建 `/opt/docker/secrets/ird-hub/`（2750 dejones:pn64-dev）与空占位 `gmail-imap`（600，属主 10001），compose 只读挂到 `/secrets/gmail-imap`（create_host_path:false）；内容由用户用隐藏输入 + `sudo tee` 原地写入（保持 inode，无需重启）。
+- **验证**：gst unittest 138 项通过（新增假 IMAP 只读取信、查收/解析失败/忽略/已开过隐藏 2 项）；临时实例截图待开票列表正常；已重建 gst-return（healthy），实际查收返回“未配置邮箱凭据”。回滚镜像 `gst-return:rollback-pre-mailimport-20261210`。
+- **影响**：gst-return 新增对 imap.gmail.com:993 的只读连接；不自动开票、不自动发送。
+- **下一步**：用户写入 Gmail 应用专用密码后点“查收”核实；首次会列出近 3 周，INV-0917 周号写成 2026457，202647 可能显示为待开票，需点忽略。
+- **阻塞**：等用户提供凭据。

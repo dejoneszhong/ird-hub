@@ -1094,6 +1094,69 @@ class MainfreightTests(unittest.TestCase):
                 r=c.post('/api/invoice/mainfreight',data={'file':(BytesIO(b'%PDF'),'s.pdf')},headers={'X-CSRF-Token':csrf},content_type='multipart/form-data').get_json()
             self.assertEqual(r['contactId'],'g')
             self.assertEqual([x['skip'] for x in r['rows']],['已开过 INV-0921','Your Ref TPL'])
+            self.assertEqual(r['invoiced'],'INV-0921')
         finally:
             if old is None:(s.DATA/'invoicing.json').unlink(missing_ok=True)
             else:s.save('invoicing.json',old)
+
+class MailboxTests(unittest.TestCase):
+    """邮件导入：只读打开“所有邮件”、BODY.PEEK 取信；按周存，已开过/已忽略的不再列为待开票。"""
+    def fake_imap(self,msgs,calls):
+        class M:
+            def __init__(self,*a,**k):calls.append(('connect',a))
+            def login(self,u,p):calls.append(('login',u,p))
+            def list(self):return 'OK',[b'(\\HasNoChildren) "/" "INBOX"',b'(\\All \\HasNoChildren) "/" "[Gmail]/All Mail"']
+            def select(self,box,readonly=False):calls.append(('select',box,readonly));return 'OK',[b'1']
+            def search(self,*a):calls.append(('search',)+a);return 'OK',[b' '.join(str(i+1).encode() for i in range(len(msgs)))]
+            def fetch(self,n,what):calls.append(('fetch',what));return 'OK',[(b'x',msgs[int(n)-1])]
+            def logout(self):calls.append(('logout',))
+        return M
+    def mail(self,week):
+        from email.message import EmailMessage
+        m=EmailMessage();m['Subject']='TRAPRW statements from Mainfreight, for week '+week;m['Date']='Fri, 04 Dec 2026 10:00:00 +1300';m['Message-ID']='<'+week+'@x>'
+        m.set_content('see attached');m.add_attachment(b'%PDF-'+week.encode(),maintype='application',subtype='pdf',filename=week+'-MFL-DR_TRAPRW-AL1PG.PDF')
+        return m.as_bytes()
+    def test_statements_readonly(self):
+        import mailbox,tempfile,os
+        with tempfile.NamedTemporaryFile('w',delete=False) as f:f.write('me@example.com\nabcd efgh ijkl mnop\n')
+        calls=[]
+        try:out=mailbox.statements(f.name,imap=self.fake_imap([self.mail('202649')],calls))
+        finally:os.unlink(f.name)
+        self.assertIn(('login','me@example.com','abcdefghijklmnop'),calls)
+        self.assertIn(('select','"[Gmail]/All Mail"',True),calls)
+        self.assertTrue(all(c[1]=='(BODY.PEEK[])' for c in calls if c[0]=='fetch'))
+        self.assertEqual([(x['filename'],x['pdf']) for x in out],[('202649-MFL-DR_TRAPRW-AL1PG.PDF',b'%PDF-202649')])
+        self.assertIsNone(mailbox.statements('/nonexistent'))
+    def test_check_inbox_dismiss(self):
+        import mailbox
+        c=app.test_client();c.get('/')
+        with c.session_transaction() as sess:csrf=sess['csrf']
+        H={'X-CSRF-Token':csrf}
+        old={k:s.read(k,None) for k in ('invoicing.json','mainfreight-inbox.json')}
+        txt=MainfreightTests().text
+        try:
+            s.save('invoicing.json',{'contacts':{'g':{'id':'g','name':'GRABME LTD','email':'','lastInvoice':'','xeroId':'','codes':[],'templates':[]}},
+                   'invoices':[{'number':'INV-0918','contactName':'GRABME LTD','reference':'','lines':[{'description':'Mainfreight Week 202648'}]}]})
+            (s.DATA/'mainfreight-inbox.json').unlink(missing_ok=True)
+            got=[{'messageId':'a','date':'d','subject':'TRAPRW statements from Mainfreight, for week 202648','filename':'202648.PDF','pdf':b'48'},
+                 {'messageId':'b','date':'d','subject':'TRAPRW statements from Mainfreight, for week 202649','filename':'202649.PDF','pdf':b'49'},
+                 {'messageId':'c','date':'d','subject':'TRAPRW statements from Mainfreight, for week 202650','filename':'202650.PDF','pdf':b'50'}]
+            def ex(raw):
+                if raw==b'50':raise ValueError('PDF 无法读取')
+                return txt().replace('TRAPRW202649','TRAPRW2026'+raw.decode())
+            with patch.object(mailbox,'statements',return_value=got),patch('bills.extract_text',side_effect=ex):
+                r=c.post('/api/invoice/mainfreight/check',json={},headers=H).get_json()
+            self.assertEqual([(w['week'],w['error']) for w in r['weeks']],[('202649',''),('202650','PDF 无法读取')])
+            self.assertEqual(r['weeks'][0]['contactId'],'g')
+            self.assertEqual([x['skip'] for x in r['weeks'][0]['rows']],['','Your Ref TPL'])
+            r=c.post('/api/invoice/mainfreight/dismiss',json={'week':'202650'},headers=H).get_json()
+            self.assertEqual([w['week'] for w in r['weeks']],['202649'])
+            d=s.read('invoicing.json',{});d['invoices'].append({'number':'INV-0930','reference':'Mainfreight Week 202649','lines':[{'description':'FWM64553880 FULL HEALTH365'}]});s.save('invoicing.json',d)
+            self.assertEqual(c.get('/api/invoice/mainfreight/inbox').get_json()['weeks'],[])
+            with patch.object(mailbox,'statements',return_value=None):
+                self.assertEqual(c.post('/api/invoice/mainfreight/check',json={},headers=H).get_json()['error'],'未配置邮箱凭据')
+            self.assertTrue(s.read('mainfreight-inbox.json',{})['weeks']['202650']['dismissed'])
+        finally:
+            for k,v in old.items():
+                if v is None:(s.DATA/k).unlink(missing_ok=True)
+                else:s.save(k,v)

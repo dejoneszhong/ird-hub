@@ -22,6 +22,13 @@ services:
       SHOP_DB_PASSWORD: ${POSTGRES_PASSWORD:?Use external shop env file; no secrets in repository}
     volumes:
       - gst-data:/app/data
+      # Gmail 只读查收 Mainfreight 账单：两行（邮箱、应用专用密码），600、属主 10001；改内容用 sudo tee 原地写，保持 inode
+      - type: bind
+        source: /opt/docker/secrets/ird-hub/gmail-imap
+        target: /secrets/gmail-imap
+        read_only: true
+        bind:
+          create_host_path: false
       - nas-bills-src:/nas-bills-src:ro
       - type: bind
         source: /mnt/nas/onedrive/新西兰/A - 登陆后/公司相关/奶粉/奶粉发货记录
