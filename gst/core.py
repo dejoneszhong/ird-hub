@@ -4,7 +4,10 @@ from zoneinfo import ZoneInfo
 import re
 
 KEYS = ['milk_profit', 'milk_cost', 'goods', 'deduction', 'freight']
-LABELS = ['奶粉利润', '奶粉成本', '麦子商品收入', '钱芳扣减', '代理运费']
+LABELS = ['奶粉利润', '奶粉成本', '麦子商品收入', '钱芳扣减', '运费']
+# 运费收入口径（用户 2026-12-10）：从该月起 = 订单上客户实付的运费（按下单月份），不再读 E2 运费、不再扣钱芳差价；
+# 此前月份（2026-10/11 已申报）保持旧口径：E2 code 220 实际付款 − 钱芳差价。
+SHOP_FREIGHT_FROM='2026-12'
 D = Decimal
 
 def number(value):
@@ -119,8 +122,9 @@ def qianfang_rate_at(rates,created_at):
     mine=number(str(chosen['customerRate']))
     return mine,number(str(chosen['agentRate']))-mine
 
-def order_figures(rows,rates=None):
-    goods=D(0); deduction=D(0); details=[]; goods_errors=[]; deduction_errors=[]
+def order_figures(rows,rates=None,deduct=True):
+    """deduct=False（运费按实收的月份）：不算钱芳扣减，另返回订单实收运费合计 shipping。"""
+    goods=D(0); deduction=D(0); shipping=D(0); details=[]; goods_errors=[]; deduction_errors=[]
     for row in rows:
         detail=dict(row)
         if str(row['orderNo']).upper().startswith('MILK-'):
@@ -128,12 +132,13 @@ def order_figures(rows,rates=None):
             detail['excluded']='奶粉直邮单（利润单独取数）';detail['deduction']='0.00';details.append(detail);continue
         if row['status']=='CANCELLED':
             detail['excluded']='取消订单';detail['deduction']='0.00';details.append(detail);continue
-        goods+=number(row['subtotal'])
+        goods+=number(row['subtotal']);shipping+=number(row['shippingFee'])
         if any(not i['isFinalized'] for i in row['special']):goods_errors.append(row['orderNo']+' 代买货值尚未完善')
         weight=sum((number(i['weight'])*i['quantity'] for i in row['normal']),D(0))+sum((number(i['unitWeightKg'])*i['quantity'] for i in row['special']),D(0))
         charged=billable(weight) if weight>0 else D(0)
         detail.update(actualWeight=str(weight),billableWeight=str(charged),deduction='0.00',rateDecision='非钱芳')
-        if row['name']=='钱芳':
+        if not deduct:detail['rateDecision']='运费按实收'
+        elif row['name']=='钱芳':
             fee=number(row['shippingFee']);mine,diff=qianfang_rate_at(rates,row.get('createdAt'));shown_rate=format(mine.normalize(),'f')
             if weight<=0:
                 deduction_errors.append(row['orderNo']+' 重量缺失');detail['rateDecision']='待核对';detail['deduction']=None
@@ -149,7 +154,7 @@ def order_figures(rows,rates=None):
                 else:
                     deduction+=amount;detail['deduction']=money(amount);detail['rateDecision']=note;detail['billableWeight']=str(billed)
         details.append(detail)
-    return {'goods':None if goods_errors else money(goods),'deduction':None if deduction_errors else money(deduction),'goodsCandidate':money(goods),'deductionCandidate':money(deduction),'errors':goods_errors+deduction_errors,'orders':details}
+    return {'goods':None if goods_errors else money(goods),'shipping':None if goods_errors else money(shipping),'deduction':None if deduction_errors else money(deduction),'goodsCandidate':money(goods),'deductionCandidate':money(deduction),'errors':goods_errors+deduction_errors,'orders':details}
 
 def report_cost(report):
     matches=[]

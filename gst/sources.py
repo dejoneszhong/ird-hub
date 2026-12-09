@@ -30,7 +30,7 @@ def shop(month):
         conn.execute('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY')
         rows=[r[0] for r in conn.execute(sql,(first,end)).fetchall()]
         setting=conn.execute('SELECT value FROM "SiteSetting" WHERE key=%s',('qianfang-shipping-rate',)).fetchone()
-    return order_figures(rows,json.loads(setting[0]) if setting else None)
+    return order_figures(rows,json.loads(setting[0]) if setting else None,deduct=month<SHOP_FREIGHT_FROM)
 
 def sync_nas():
     directory=os.environ.get('MILK_NAS_DIR')

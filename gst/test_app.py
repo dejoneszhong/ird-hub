@@ -1041,3 +1041,24 @@ class OrgWideNumberTests(unittest.TestCase):
         d={'invoices':[{'number':'INV-0009','contactName':'Other Ltd'}]}
         with self.assertRaises(ValueError):a._local_dup(d,'inv-0009 ')
         a._local_dup(d,'INV-0010')
+
+class ActualFreightTests(unittest.TestCase):
+    """2026-12 起运费 = 订单实收（用户 2026-12-10）；钱芳不再扣差价，也不读 E2 运费。此前月份不变。"""
+    def rows(self):
+        base={'orderNo':'ORD-1','status':'PAID','subtotal':'20','shippingFee':'7','name':'钱芳','normal':[{'weight':'1','quantity':1}],'special':[],'shipments':[],'createdAt':'2026-12-02T00:00:00'}
+        return [base,{**base,'orderNo':'ORD-2','name':'Other','shippingFee':'11'},{**base,'orderNo':'ORD-3','name':'钱芳','shippingFee':'9.00'},
+                {**base,'orderNo':'MILK-1','shippingFee':'5'},{**base,'orderNo':'ORD-4','status':'CANCELLED','shippingFee':'5'}]
+    def test_actual_mode(self):
+        r=order_figures(self.rows(),deduct=False)
+        self.assertEqual((r['goods'],r['shipping'],r['deduction'],r['errors']),('60.00','27.00','0.00',[]))  # 钱芳 9/kg 单也不再待核对
+    def test_old_mode_unchanged(self):
+        r=order_figures(self.rows()[:2]);self.assertEqual(r['deduction'],'2.00')
+    def test_calculate_dec_uses_shop_freight_not_e2(self):
+        c=app.test_client();c.get('/')
+        with c.session_transaction() as sess:csrf=sess['csrf']
+        shop=order_figures(self.rows(),deduct=False)
+        with patch('sources.shop',return_value=shop),patch('sources.milk',return_value='0.00'),patch('sources.cost',return_value='0.00'),\
+             patch('sources.freight',side_effect=AssertionError('12 月起不读 E2 运费')),patch('sources.sync_nas'):
+            r=c.post('/api/calculate',json={'start':'2026-12','count':1},headers={'X-CSRF-Token':csrf}).get_json()
+        m=r['months'][0];self.assertEqual((m['values']['freight']['value'],m['values']['deduction']['value'],m['totals']['health']),('27.00','0.00','87.00'))
+        self.assertIn('运费（订单实收）：$27.00',r['text']);self.assertNotIn('钱芳扣减',r['text'])

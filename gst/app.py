@@ -59,18 +59,22 @@ def state():
     tenant=s.read('xero-tenant.json',{});shared=s.broker_status()
     return {'last':s.read('last.json',None),'milkFile':s.read('milk-file.json',None),'xero':{'shared':True,'configured':not shared.get('error'),'authorized':shared.get('authorized',False),'invoiceWrite':shared.get('invoiceWrite',False),'tenant':tenant.get('tenantName'),'types':s.read('xero-freight-types.json',[]),'error':shared.get('error')}}
 
+def actual(month):return month>=SHOP_FREIGHT_FROM  # 运费按订单实收的月份
+
 @app.post('/api/calculate')
 def calculate():
     payload=request.get_json();selected=months(payload['start'],int(payload['count']))
     try:s.sync_nas()
     except ValueError:pass  # Each milk read reports the current NAS failure; no stale fallback.
-    stamp=datetime.now(timezone.utc).isoformat();result={'id':secrets.token_hex(8),'at':stamp,'months':[],'complete':True,'sourceNotes':{'milkFile':s.read('milk-file.json',None),'milkMappings':s.read('milk-mappings.json',{}),'xeroTenant':s.read('xero-tenant.json',{}).get('tenantName'),'freightTypes':s.read('xero-freight-types.json',[]),'freightAccountCode':'220','deductionPolicy':'per-order-weight-once-v2','confirmations':s.read('confirmed-inputs.json',{})}}
+    stamp=datetime.now(timezone.utc).isoformat();result={'id':secrets.token_hex(8),'at':stamp,'months':[],'complete':True,'sourceNotes':{'milkFile':s.read('milk-file.json',None),'milkMappings':s.read('milk-mappings.json',{}),'xeroTenant':s.read('xero-tenant.json',{}).get('tenantName'),'freightTypes':s.read('xero-freight-types.json',[]),'freightAccountCode':'220','deductionPolicy':'per-order-weight-once-v2','freightPolicy':'shop-actual-from-'+SHOP_FREIGHT_FROM,'confirmations':s.read('confirmed-inputs.json',{})}}
     for month in selected:
         auto=dict.fromkeys(KEYS);errors=[];detail={}
         try:
-            shop=s.shop(month);auto.update({k:shop[k] for k in ('goods','deduction')});detail['shop']=shop;errors+=shop['errors']
-        except Exception:errors.append('麦子数据库读取失败；自动商品收入和扣减不可用')
-        for key,fn in [('milk_profit',s.milk),('milk_cost',s.cost),('freight',s.freight)]:
+            shop=s.shop(month);detail['shop']=shop;errors+=shop['errors']
+            if actual(month):auto.update(goods=shop['goods'],deduction='0.00',freight=shop['shipping'])
+            else:auto.update({k:shop[k] for k in ('goods','deduction')})
+        except Exception:errors.append('麦子数据库读取失败；自动商品收入'+('和运费' if actual(month) else '和扣减')+'不可用')
+        for key,fn in [('milk_profit',s.milk),('milk_cost',s.cost)]+([] if actual(month) else [('freight',s.freight)]):
             try:
                 value=fn(month)
                 if key=='freight':detail['freight']=value;auto[key]=value['value'];errors.extend([value['error']] if value.get('error') else [])
@@ -85,12 +89,14 @@ def calculate():
     lines=['收入汇总（NZD）','期间：'+(' / '.join(selected)),'计算时间（新西兰）：'+datetime.fromisoformat(stamp).astimezone(ZoneInfo('Pacific/Auckland')).strftime('%Y-%m-%d %H:%M:%S %Z')]
     for m in result['months']:
         lines+=['',m['month']]
+        new=actual(m['month'])
         for k,label in zip(KEYS,LABELS):
-            lines.append(f"{label}：{display(m['values'][k]['value'])}")
-        lines+=['奶粉总收入（利润 + 成本）：'+display(m['totals']['milk']),'保健品相关收入（商品 − 扣减 + 代理运费）：'+display(m['totals']['health'])]
+            if new and k=='deduction':continue
+            lines.append(f"{label if k!='freight' else ('运费（订单实收）' if new else '代理运费')}：{display(m['values'][k]['value'])}")
+        lines+=['奶粉总收入（利润 + 成本）：'+display(m['totals']['milk']),'保健品相关收入（'+('商品 + 运费' if new else '商品 − 扣减 + 代理运费')+'）：'+display(m['totals']['health'])]
     lines+=['','期间奶粉总收入：'+display(result['totals']['milk']),'期间保健品相关收入：'+display(result['totals']['health']),'期间合计：'+display(result['totals']['all'])]
     if not result['complete']:lines+=['数据尚未完整，请补齐待补充项后重新计算。']
-    lines+=['','取数依据：麦子订单创建月份（新西兰）；E2 运费按付款月份及实际付款金额，仅 code 220。']
+    lines+=['','取数依据：麦子订单创建月份（新西兰）'+('；运费为订单上客户实付的运费' if any(actual(m) for m in selected) else '')+('；E2 运费按付款月份及实际付款金额，仅 code 220' if not all(actual(m) for m in selected) else '')+'。']
     milk_file=result['sourceNotes']['milkFile']
     if milk_file:
         lines+=['奶粉源文件：'+milk_file['name'],'源文件更新时间：'+milk_file['sourceUpdatedAt'],'上传时间：'+milk_file['uploadedAt']]

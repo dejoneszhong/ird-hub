@@ -72,8 +72,8 @@
 </section>
 <details class="card">
 <summary>计算口径</summary>
-<p class="note">奶粉总收入 = 利润 + 成本；保健品相关收入 = 商品收入 − 钱芳扣减 + 代理运费。</p>
-<p class="note">钱芳扣减：按钱芳价收费的重量 ×（上家价 − 钱芳价）。奶粉成本读取损益表 Purchase - Milk Powder（权责发生制）；E2 运费仅纳入 code 220 的实际付款，取消/删除与非 NZD 交易不计。</p>
+<p class="note">奶粉总收入 = 利润 + 成本；保健品相关收入 = 商品收入 + 运费（2026-12 起为订单实收；此前为 E2 运费 − 钱芳扣减）。</p>
+<p class="note">奶粉成本读取损益表 Purchase - Milk Powder（权责发生制）。2026-11 及以前：钱芳扣减 = 按钱芳价收费的重量 ×（上家价 − 钱芳价），E2 运费仅纳入 code 220 的实际付款。</p>
 <p class="note">奶粉利润：2026-11 起 = 麦子特产店奶粉单（MILK-）已收款订单的纽币实收 − 纽币成本，按创建月份（新西兰），取消单与未收款单不计；缺实收或成本时整月待补充，不猜。奶粉单不计入麦子商品收入。</p>
 <p class="note">本页只汇总收入，申报由会计完成。</p>
 </details>
@@ -194,7 +194,7 @@
 <p class="note">共用工资 App（PN64 Payroll Helper），公司固定为工资公司。重新授权时保留工资和 Accounting 只读权限，并勾选创建发票权限。</p>
 <div class="mapping"><a href="/xero/connect" class="button secondary">授权</a></div>
 <fieldset id="types">
-<legend>代理运费纳入类型（仅科目 code 220）</legend>
+<legend>代理运费纳入类型（仅 2026-11 及以前，科目 code 220）</legend>
 <label><input type="checkbox" value="ACCPAYPAYMENT"> 付供应商账单</label>
 <label><input type="checkbox" value="ACCRECPAYMENT"> 收客户发票款</label>
 <label><input type="checkbox" value="SPEND"> 银行直接支出</label>
@@ -207,7 +207,7 @@
 </main>
 </div>
 <script>const CSRF={{ csrf|tojson }};</script>
-<script src="/static/app.js?v=20261210a"></script>
+<script src="/static/app.js?v=20261210b"></script>
 <script src="/static/overview.js?v=20261110l"></script>
 <script src="/static/payroll.js?v=20261112d"></script>
 <script src="/static/home.js?v=20261207a"></script>
