@@ -294,7 +294,8 @@ g('invSave').onclick=async()=>{
     // 草稿不占 Xero 的号：如果存的正是当前准备用的号，下一张表单的号顺延一个，免得两张撞号
     if(state&&saved.number&&saved.number===state.nextOrg)state.nextOrg=bumpNo(saved.number);
     await refreshDrafts();resetForm();
-    goList('草稿 '+(saved.number||saved.contactName)+' 已保存在本机（没有上传到 Xero）；要接着改，点“继续编辑”');
+    if(r.job)goList(`${saved.number||saved.contactName} 已定时：${r.job.atNz}（新西兰时间）到点直接发送`);
+    else goList('草稿 '+(saved.number||saved.contactName)+' 已保存在本机（没有上传到 Xero）'+(r.scheduleError?'；没能定时：'+r.scheduleError:'；要接着改，点“继续编辑”'));
   }catch(e){status(e.message)}finally{b.disabled=false}
 };
 g('invDelDraft').onclick=async()=>{

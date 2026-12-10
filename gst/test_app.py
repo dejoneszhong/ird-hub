@@ -1,3 +1,4 @@
+from datetime import datetime, timedelta
 import unittest, tempfile, os, json
 from pathlib import Path
 from unittest.mock import patch
@@ -614,6 +615,22 @@ class XeroIssueTests(unittest.TestCase):
 
     def body(self,mode,number='INV-7'):
         return {'mode':mode,'contactId':self.cid,'number':number,'date':'2026-11-10','lines':[{'description':'Freight','quantity':'1','unitAmount':'100','gst':True}]}
+
+    def test_draft_with_schedule_auto_sends_when_due(self):
+        import app as A
+        nz=datetime.now(A.NZ)+timedelta(hours=2);at=nz.strftime('%Y-%m-%dT%H:%M')
+        body={'contactId':self.cid,'contactName':'Acme Ltd','email':'a@b.co','number':'INV-7','date':'2026-11-10','taxMode':'Inclusive','total':'100','lines':[{'description':'Freight','quantity':'1','unitAmount':'100','gst':True}]}
+        r=self.c.post('/api/invoice/draft',json=dict(body,scheduleAt=at),headers=self.h).get_json()
+        self.assertEqual((r['job']['payload']['mode'],r['job']['atNz']),('send',at.replace('T',' ')))
+        d=s.read('invoicing.json',{});self.assertEqual(d['drafts'],[])   # 草稿转成定时任务
+        self.assertEqual((self.sent,self.mail),([],[]))   # 登记时不上传
+        d['scheduled'][0]['at']='2000-01-01T00:00:00Z';s.save('invoicing.json',d)
+        A._run_scheduled()
+        self.assertEqual((len(self.sent),len(self.appr),len(self.mail)),(1,1,1));self.assertEqual(s.read('invoicing.json',{})['scheduled'],[])
+        # 时间已过或内容不全：草稿照样保存，不登记，说明原因
+        r=self.c.post('/api/invoice/draft',json=dict(body,number='INV-8',scheduleAt='2020-01-01T09:00'),headers=self.h).get_json()
+        self.assertIn('晚于现在',r['scheduleError']);self.assertNotIn('job',r)
+        d=s.read('invoicing.json',{});self.assertEqual((len(d['drafts']),d['scheduled']),(1,[]))
 
     def test_manual_is_draft_and_never_emails(self):
         r=self.c.post('/api/invoice/xero',json=self.body('manual'),headers=self.h).get_json()

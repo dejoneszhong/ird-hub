@@ -604,6 +604,12 @@ def invoice_draft_save():
             if len(d['drafts'])>=invoicing.MAX_DRAFTS:raise ValueError('草稿太多了，先删掉一些')
             d['drafts'].append(clean)
         s.save('invoicing.json',d)
+    # 用户 2026-12-11：草稿填了定时时间，保存即登记定时，到点直接发送（批准并发邮件）；登记不成（缺内容、时间已过等）草稿照样保存，并告诉原因
+    if clean['scheduleAt']:
+        payload={k:clean[k] for k in ('contactId','contactName','number','date','due','reference','taxMode','total','lines')}
+        payload.update(contactEmail=clean['email'],mode='send',draftId=clean['id'])
+        try:return {'draft':clean}|_schedule({'type':'issue','payload':payload},clean['scheduleAt'])
+        except ValueError as e:return {'draft':clean,'scheduleError':str(e)}
     return {'draft':clean}
 
 @app.post('/api/invoice/draft/delete')
